@@ -254,3 +254,33 @@ td.hasmedal{white-space:nowrap}
 .regcard input{width:100%;margin-top:4px}
 .pill.selfreg{background:transparent;border:1px solid var(--ok,#0b8a4f);color:var(--ok,#0b8a4f)}
 .playingas #switchme{white-space:nowrap}
+/* ---------- home list sections (Current / Upcoming / Previous) */
+.homesec h2{margin:0 0 6px}
+.homesec.homecur{border:2px solid var(--brand);background:linear-gradient(180deg,color-mix(in srgb,var(--brand) 12%,var(--card)),var(--card));box-shadow:0 4px 16px color-mix(in srgb,var(--brand) 25%,transparent)}
+.homesec.homecur h2{color:var(--brand)}
+.homesec.homecur h2::before{content:"● ";color:var(--ok,#0b8a4f)}
+.homenote{margin:4px 2px 14px}
+.minedate{font-weight:600}
+.sessdate{margin:0 0 8px;font-weight:700;color:var(--brand)}
+.datebox input{width:100%}
+/* ---------- Find a time: hour grid + heatmap */
+.pgrid-wrap{overflow-x:auto;margin:10px 0}
+.pgrid{display:grid;grid-template-columns:3.2em repeat(7,minmax(0,1fr));gap:3px;min-width:0;user-select:none;-webkit-user-select:none}
+@media(max-width:420px){.pgrid{gap:2px;grid-template-columns:2.9em repeat(7,minmax(0,1fr))}.pg-day{font-size:.75em}.pg-hour{font-size:.66em;padding-right:2px}}
+.pgrid.pick{touch-action:none}
+.pg-day{text-align:center;font-weight:700;font-size:.85em}
+.pg-hour{font-size:.72em;color:var(--muted);text-align:right;padding-right:4px;align-self:center;white-space:nowrap}
+.pgrid .pc{height:28px;border-radius:5px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+.pgrid .pc.on{background:var(--brand);border-color:var(--brand)}
+.pgrid .pc.heat{cursor:default;display:flex;align-items:center;justify-content:center;font-size:.75em;font-weight:700;font-variant-numeric:tabular-nums}
+.pgrid .pc.l1{background:color-mix(in srgb,var(--brand) 18%,var(--card))}
+.pgrid .pc.l2{background:color-mix(in srgb,var(--brand) 38%,var(--card))}
+.pgrid .pc.l3{background:color-mix(in srgb,var(--brand) 62%,var(--card));color:#fff}
+.pgrid .pc.l4{background:var(--brand);color:#fff}
+.pgrid .pc.best,.pc-key.best{outline:3px solid #f5b301;outline-offset:-1px}
+.pc-key{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px}
+.pbest{margin:8px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#f5b301 14%,var(--card))}
+.pill.tmet{background:var(--ok,#0b8a4f);color:#fff}
+.pill.tmiss{background:#b3261e;color:#fff}
+#pollshare textarea,#pollcreate textarea{width:100%;font:inherit}
+.pans{padding:4px 0;border-bottom:1px solid var(--line)}

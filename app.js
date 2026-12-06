@@ -10,6 +10,27 @@ const HOME = REMOTE ? '#/' : '/';
 const sl = (id, view, key) => (REMOTE ? '#/s/' : '/s/') + id + (view ? '/' + view : '') + (key ? '?key=' + encodeURIComponent(key) : '');
 const abs = u => REMOTE ? location.origin + location.pathname + u : location.origin + u;
 const go = u => { if (REMOTE) { location.hash = u.slice(1); } else location.href = u; };
+// Optional session date ("YYYY-MM-DD") and start time ("HH:MM"), shown in the viewer's own locale.
+const dateOf = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+function fmtWhen(d, t, short) {
+  const dt = dateOf(d); if (!dt) return '';
+  const ds = dt.toLocaleDateString([], short ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const m = /^(\d{2}):(\d{2})$/.exec(t || '');
+  if (!m) return ds;
+  const tt = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate(), +m[1], +m[2]);
+  return ds + ' · ' + tt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+const todayStr = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
+// Home list buckets: ended -> previous; a future date and not started -> upcoming; everything else (in progress, today, undated) -> current.
+function sessionBucket(x) {
+  if (x.ended) return 'previous';
+  if (x.date && !x.started) {
+    const now = new Date(), d = dateOf(x.date);
+    if (d) { const m = /^(\d{2}):(\d{2})$/.exec(x.time || ''); const start = m ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), +m[1], +m[2]) : d;
+      if (x.date > todayStr() || (x.date === todayStr() && m && start > now)) return 'upcoming'; }
+  }
+  return 'current';
+}
 const vlink = (view) => LOCAL ? '#/' + (view || 'player') : sl(S.id, view);
 
 let S = null, route = null, KEY = null, tab = LS.get('pz-tab', 'board'), es = null, pollT = null, sseOK = false;
@@ -499,6 +520,9 @@ function render() {
   const snap = snapshotInputs();
   const x = window.scrollX, y = window.scrollY, pin = pinScroll;
   if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && !S.ended) renderClaim(); else renderPlayer();
+  if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
+    app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
+  }
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }
@@ -828,7 +852,9 @@ function adminSettings() {
   const s = S.settings;
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const ck = (id, v, l) => `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${l}</label>`;
-  return `<div class="card"><h2 style="margin-top:0">Session</h2><div class="row"><input id="sname" data-keep="sname" value="${esc(S.name)}" aria-label="Session name" class="grow"><button class="btn sm" data-act="rename">Rename</button></div></div>
+  return `<div class="card"><h2 style="margin-top:0">Session</h2><div class="row"><input id="sname" data-keep="sname" value="${esc(S.name)}" aria-label="Session name" class="grow"><button class="btn sm" data-act="rename">Rename</button></div>
+  <div class="row datebox" id="datebox" style="margin-top:10px"><label class="grow">Date <input type="date" id="sdate" data-keep="sdate" value="${esc(S.date || '')}"></label><label class="grow">Start time <input type="time" id="stime" data-keep="stime" step="900" value="${esc(S.time || '')}"></label></div>
+  <div class="row"><button class="btn sm" data-act="setdate">Save date</button>${S.date ? '<button class="btn sec sm" data-act="cleardate">Clear date</button>' : ''}<span class="small muted grow">Optional. Shown on the session and on everyone's home list (Upcoming before it starts).</span></div></div>
   <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><div class="row" style="margin-top:8px"><b>Standings</b>${perGamePicker()}</div>${perGameHint()}<p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
   <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']], fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
   <div class="card"><h2 style="margin-top:0">Games</h2><div class="row"><label>Game to ${sel('gameTo', [[11, '11'], [15, '15'], [21, '21'], [7, '7'], [9, '9']], s.gameTo)}</label><label>Win by ${sel('winBy', [[2, '2'], [1, '1']], s.winBy)}</label><label>Time cap ${sel('timeCapMin', [[0, 'none'], [10, '10 min'], [12, '12 min'], [15, '15 min'], [18, '18 min'], [20, '20 min'], [25, '25 min']], s.timeCapMin)}</label></div>
@@ -1001,6 +1027,8 @@ async function adminAct(k) {
       case 'setCourts': await applyCourts($('#courtlist').value.split(/[^0-9]+/).filter(Boolean)); break;
       case 'equalGames': await act({ type: 'settings', settings: { winBy: 1, timeCapMin: 0 } }); toast('Games are now win by 1 with no time cap'); break;
       case 'rename': await act({ type: 'rename', name: $('#sname').value }); break;
+      case 'setdate': { const d = $('#sdate').value; if (!d) { toast('Pick a date first.'); break; } await act({ type: 'setDate', date: d, time: $('#stime').value || null }); break; }
+      case 'cleardate': await act({ type: 'setDate', date: null }); break;
       case 'saveSettings': await act({ type: 'settings', settings: { gameTo: +$('#gameTo').value, winBy: +$('#winBy').value, timeCapMin: +$('#timeCapMin').value, autoAdvance: $('#autoAdvance').checked, allowPlayerScores: $('#allowPlayerScores').checked, preferMixed: $('#preferMixed').checked, medalCounts: $('#medalCounts').checked, smallCourt: $('#smallCourt').value, format: $('#format').value, rankBy: $('#rankBy').value, bestOf: +$('#bestOf').value, bestOfMedal: +$('#bestOfMedal').value } }); break;
       case 'endSession': if (confirm('End this session? Unplayed rounds (including any with no scores) will be removed. Standings will use the completed rounds. You can still change how players are ranked, or reopen later.')) { await act({ type: 'endSession' }); tab = 'board'; LS.set('pz-tab', tab); window.scrollTo(0, 0); } break;
       case 'reopen': await act({ type: 'reopen' }); toast('Session reopened'); break;
@@ -1111,7 +1139,7 @@ function sessionRole(s) {
   return (s && s.key) ? 'organizer' : (REMOTE ? 'spectator' : 'player');
 }
 const ROLE_RANK = { spectator: 1, player: 2, organizer: 3 };
-function rememberSession(id, key, name, role, code) {
+function rememberSession(id, key, name, role, code, meta) {
   if (!id) return;
   const l = LS.get('pz-mine', []);
   const prev = l.find(x => x.id === id);
@@ -1124,6 +1152,12 @@ function rememberSession(id, key, name, role, code) {
   const nextCode = nextRole === 'player' ? (code || (prev && prev.code) || null) : null;
   const entry = { id, key: nextKey, name: nextName, at: Date.now(), role: nextRole };
   if (nextCode) entry.code = nextCode;
+  // date / time / ended / started drive the Current / Upcoming / Previous sections on the home list
+  const mt = meta || prev || {};
+  ['date', 'time'].forEach(k => { if (mt[k]) entry[k] = mt[k]; });
+  if (mt.ended) entry.ended = true;
+  if (mt.started) entry.started = true;
+  if (prev && prev.poll) entry.poll = prev.poll;
   rest.unshift(entry);
   LS.set('pz-mine', rest.slice(0, 30));
   if (nextKey) LS.set('pz-key-' + id, nextKey);
@@ -1140,8 +1174,8 @@ function confirmForget(s) {
 }
 function mineRow(s, state) {
   const role = sessionRole(s);
-  const date = s.at ? new Date(s.at).toLocaleDateString() : '';
-  let sub = `<span class="small muted">${esc(date)}</span>`;
+  const date = s.date ? fmtWhen(s.date, s.time, true) : (s.at > 1e12 ? 'Opened ' + new Date(s.at).toLocaleDateString() : '');
+  let sub = `<span class="small muted${s.date ? ' minedate' : ''}">${s.date ? '📅 ' : ''}${esc(date)}</span>`;
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
   const pcode = (s && s.code) || LS.get('pz-pcode-' + s.id, null);
@@ -1188,7 +1222,7 @@ async function refreshMineList() {
   let rows = [];
   if (ask.length) {
     try { const j = await window.PLRemote.rpc('pl_session_status', { p_ids: ask }); rows = (j && j.rows) || []; }
-    catch (e) { ask.forEach(id => { const s = mine.find(x => x.id === id); const el = rowOf(id); if (s && el) el.outerHTML = mineRow(s, 'error'); }); bindMineList(); return; }
+    catch (e) { ask.forEach(id => { homeStates[id] = 'error'; const s = mine.find(x => x.id === id); const el = rowOf(id); if (s && el) el.outerHTML = mineRow(s, 'error'); }); bindMineList(); return; }
   }
   const l = LS.get('pz-mine', []);
   for (const r of rows) {
@@ -1196,12 +1230,41 @@ async function refreshMineList() {
     if (!it) continue;
     if (r.status === 'deleted') { forgetSession(r.id); if (el) el.remove(); continue; }
     if (r.status === 'missing') { it.gone = true; if (el) el.outerHTML = mineRow(it, 'gone'); continue; }
-    if (r.status === 'ok') { if (r.name && r.name !== it.name) it.name = r.name; if (el) el.outerHTML = mineRow(it, 'ok'); continue; }
+    if (r.status === 'ok') {
+      if (r.name && r.name !== it.name) it.name = r.name;
+      if ('date' in r) { it.date = r.date || null; it.time = r.time || null; it.ended = !!r.ended; it.started = !!r.started; it.metaOk = true; }
+      if (el) el.outerHTML = mineRow(it, 'ok'); continue;
+    }
     if (el) el.outerHTML = mineRow(it, 'error');
   }
   const fresh = LS.get('pz-mine', []);
-  LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); return u ? Object.assign({}, x, { name: u.name, gone: !!u.gone }) : x; }));
+  LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); if (!u) return x; const o = Object.assign({}, x, { name: u.name, gone: !!u.gone }); if (u.metaOk) { ['date', 'time'].forEach(k => { if (u[k]) o[k] = u[k]; else delete o[k]; }); o.ended = !!u.ended; o.started = !!u.started; } return o; }));
+  rerenderHomeList();
+}
+// The home list: Current (in progress, highlighted, always first), Upcoming (future date, not started), Previous (ended).
+// Sessions created from a poll this device answered appear here too, with a one-tap Join (see live/poll.js).
+const homeStates = {};
+function homeListHTML() {
+  const mine = LS.get('pz-mine', []);
+  const ids = new Set(mine.map(x => x.id));
+  const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
+  if (!mine.length && !extra.length) return '';
+  const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(s), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
+    .concat(extra.map(x => ({ b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) })));
+  const key = x => (x.s.date || '') + ' ' + (x.s.time || '');
+  const cur = items.filter(x => x.b === 'current').sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
+  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0);
+  const prev = items.filter(x => x.b === 'previous').sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0));
+  const sec = (id, cls, title, list) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${list.map(x => x.html()).join('')}</section>` : '';
+  return `<div id="minelist">${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming Sessions', up)}${sec('home-previous', 'card', 'Previous Sessions', prev)}
+  <p class="small muted homenote">Your sessions on this device. This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p></div>`;
+}
+function rerenderHomeList() {
+  if (!route || route.view !== 'home') return;
+  const box = $('#minelist'); const html = homeListHTML();
+  if (box) box.outerHTML = html || ''; else if (html) { const c = app.querySelector('.card'); if (c) c.insertAdjacentHTML('afterend', html); }
   bindMineList();
+  if (pollsOn()) window.PLPollUI.bindRows(pollHelpers());
 }
 
 // ---------- TV
@@ -1232,10 +1295,11 @@ function renderHome() {
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list, settings, and the player name you use in your browser on this device only, and you can remove them anytime.</p></div>
-  ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name you use in your browser on this device only, and you can remove them anytime.</p></div>
+  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
   bindMineList();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
+  if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -1261,6 +1325,12 @@ function leagueHelpers() {
     setHeader: name => { $('#sessname').textContent = name || ''; } };
 }
 const leaguesOn = () => REMOTE && !!window.PLLeagueUI && !!window.PLLeagueCalc;
+// ---------- FIND A TIME polls (multi-phone only; the pages live in live/poll.js)
+function pollHelpers() {
+  return Object.assign(leagueHelpers(), { sl, go, fmtWhen, sessionBucket, todayStr, derivePlayerCode, rerenderHomeList,
+    copy: (t, org) => { const msg = org ? 'Poll organizer link copied. Anyone with it can see every answer and create sessions. Keep it private.' : 'Copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Poll organizer link (keep private):' : 'Copy this:', t); }); } });
+}
+const pollsOn = () => REMOTE && !!window.PLPollUI;
 
 // ---------- boot
 function renderTermsPage() {
@@ -1273,10 +1343,12 @@ function renderTermsPage() {
 }
 function boot() {
   if (window.PLLeagueUI) window.PLLeagueUI.stop();
+  if (window.PLPollUI) window.PLPollUI.stop();
   route = parseRoute();
   if (route.view === 'terms') { renderTermsPage(); return; }
   if (window.PZTerms && !window.PZTerms.ok()) { window.PZTerms.ensure(() => boot()); return; }
   if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
+  if (pollsOn() && window.PLPollUI.matchWith(pollHelpers())) { route = { view: 'poll' }; window.PLPollUI.boot(pollHelpers()); return; }
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Spectator view</a></p></div>`; return; }
@@ -1294,7 +1366,8 @@ function bootLoad() {
   load().then(st => {
     if (!route || route.id !== bootId || route.view !== bootView) return;
     if (st === 'ok' && S && (route.view === 'admin' || route.view === 'player' || route.view === 'watch')) {
-      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player', route.view === 'player' ? route.pcode : null);
+      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player', route.view === 'player' ? route.pcode : null,
+        { date: S.date || null, time: S.time || null, ended: !!S.ended, started: S.rounds.some(r => r.status !== 'upcoming') });
     }
     if (st === 'ok' && route.view !== 'print') startLive();
     let notes = null;

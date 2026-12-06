@@ -87,13 +87,13 @@ window.PL_REMOTE = true;
     }
     const a = body;
     if (a.type === 'score' && Array.isArray(a.games)) {
-      const r = await rpc('pl_submit_series', { p_id: id, p_match_id: a.matchId, p_games: a.games, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt });
+      const r = await rpc('pl_submit_series', { p_id: id, p_match_id: a.matchId, p_games: a.games, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_me: a.me || null });
       if (r && r.conflict) throw fail(r.error || 'Someone already entered this score.', 409, { current: r.current });
       return view(await getRow(id), false);
     }
     if (a.type === 'score') {
       const r = await rpc('pl_submit_score', { p_id: id, p_match_id: a.matchId, p_s1: a.s1 == null ? null : a.s1, p_s2: a.s2 == null ? null : a.s2,
-        p_scores: a.scores || null, p_capped: !!a.capped, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt });
+        p_scores: a.scores || null, p_capped: !!a.capped, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_me: a.me || null });
       if (r && r.conflict) throw fail(r.error || 'Someone already entered this score.', 409, { current: r.current });
       return view(await getRow(id), false);
     }

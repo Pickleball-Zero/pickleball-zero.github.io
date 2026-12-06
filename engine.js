@@ -90,6 +90,38 @@ function validScore(s, a, b, capped) {
   if (hi > gameTo && hi - lo !== winBy) return `Past ${gameTo}, the winner should be ahead by exactly ${winBy}.`;
   return null;
 }
+// ---- Score history. Every change to a final score keeps the old and new score, who entered it and when (newest last, 20 max).
+const HIST_MAX = 20;
+const NOT_YOURS = 'Only players in this match or the organizer can change this score.';
+const NEED_ME = 'Pick your name under "I am" first. Only players in this match or the organizer can change this score.';
+function snapOf(m) {
+  const o = { final: m.status === 'final' };
+  if (m.s1 != null) o.s1 = m.s1;
+  if (m.s2 != null) o.s2 = m.s2;
+  if (Array.isArray(m.scores)) o.scores = m.scores.slice();
+  if (Array.isArray(m.games) && m.games.length) o.games = m.games.map(g => g.slice());
+  if (m.capped) o.capped = true;
+  if (m.by) o.by = m.by;
+  return o;
+}
+const snapKey = sn => { const c = Object.assign({}, sn); delete c.by; return JSON.stringify(c); };
+function recordChange(m, old, who) {
+  const nw = snapOf(m);
+  if (!old.final && !nw.final) return;
+  if (snapKey(old) === snapKey(nw)) return;
+  const op = !old.final ? 'enter' : nw.final ? 'edit' : 'clear';
+  pushHist(m, { at: Date.now(), by: who, op, from: op === 'enter' ? null : old, to: op === 'clear' && snapKey(nw) === '{"final":false}' ? null : nw });
+}
+function pushHist(m, e) { m.hist = (Array.isArray(m.hist) ? m.hist : []).concat([e]).slice(-HIST_MAX); }
+function isEdited(m) { return Array.isArray(m.hist) && m.hist.some(h => h && h.op !== 'enter'); }
+function inMatch(m, id) { return !!id && typeof id === 'string' && (m.t1.includes(id) || m.t2.includes(id)); }
+function restoreSnap(m, sn) {
+  m.s1 = sn.s1 == null ? null : sn.s1; m.s2 = sn.s2 == null ? null : sn.s2;
+  m.scores = sn.scores ? sn.scores.slice() : null;
+  m.games = sn.games ? sn.games.map(g => g.slice()) : null;
+  m.capped = !!sn.capped; m.status = sn.final ? 'final' : 'pending';
+  m.by = sn.by || 'Organizer'; m.at = sn.final ? Date.now() : null;
+}
 function findMatch(s, mid) { for (const r of s.rounds) for (const m of r.matches) if (m.id === mid) return { r, m }; return {}; }
 // A series is entered game by game: a.games = [[a, b, capped?], ...]. Games are checked in order; the match is final
 // (s1/s2 = games won) only once one side has the games it needs. Until then it stays pending and nothing is counted.
@@ -342,11 +374,12 @@ function leavePlayer(s, a, str) {
   regenUpcoming(s);
 }
 // ---------- actions
-const ADMIN = new Set(['addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
+const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
+const ADMIN = new Set(['revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
-  if (s.ended && t !== 'reopen' && t !== 'deleteSession' && t !== 'undo' && t !== 'endSession') {
+  if (s.ended && t !== 'reopen' && t !== 'deleteSession' && t !== 'undo' && t !== 'endSession' && !(isAdmin && SCORE_EDIT.has(t))) {
     throw new Error('This session has ended. Reopen it to make changes.');
   }
   const str = v => cleanName(v, NAME_MAX.player);
@@ -427,6 +460,13 @@ function act(s, a, isAdmin) {
       const { r, m } = findMatch(s, a.matchId); if (!m) throw new Error('Game not found.');
       if (!isAdmin && !s.settings.allowPlayerScores) throw Object.assign(new Error('The organizer is entering scores for this session.'), { code: 403 });
       if (!isAdmin && r.status !== 'playing') throw new Error('Only games in the current round can be scored here. Ask the organizer to fix older games.');
+      if (!isAdmin) {
+        if (!a.me) throw Object.assign(new Error(NEED_ME), { code: 403 });
+        if (!inMatch(m, a.me)) throw Object.assign(new Error(NOT_YOURS), { code: 403 });
+      }
+      const old = snapOf(m);
+      const who = str(a.by) || (isAdmin ? 'Organizer' : 'Player');
+      const live = !s.ended && r.status === 'playing';
       if (m.kind === 'cutthroat') {
         const sc = (a.scores || []).map(x => parseInt(x, 10));
         if (sc.length !== 3 || sc.some(x => !(x >= 0 && x < 100))) throw new Error('Enter all three scores.');
@@ -434,7 +474,7 @@ function act(s, a, isAdmin) {
         m.scores = sc; m.s1 = Math.max(...sc); m.s2 = 0;
       } else if (bestOfOf(m) > 1) {
         const done = scoreSeries(s, r, m, a, isAdmin);
-        if (!done) break;
+        if (!done) { recordChange(m, old, who); if (live) refreshProvisional(s); break; }
       } else {
         const s1 = parseInt(a.s1, 10), s2 = parseInt(a.s2, 10);
         const err = validScore(s, s1, s2, !!a.capped || isAdmin && a.force);
@@ -442,10 +482,25 @@ function act(s, a, isAdmin) {
         if (!isAdmin && m.status === 'final' && a.baseAt !== m.at && !(m.s1 === s1 && m.s2 === s2)) throw Object.assign(new Error(`A score was already entered: ${m.s1}-${m.s2}. Replace it?`), { code: 409, current: m });
         m.s1 = s1; m.s2 = s2; m.capped = !!a.capped;
       }
-      if (bestOfOf(m) > 1 && m.kind !== 'cutthroat') { if (r.status === 'playing') { refreshProvisional(s); maybeAutoAdvance(s); } break; }
-      m.status = 'final'; m.by = str(a.by) || (isAdmin ? 'Organizer' : 'Player'); m.at = Date.now();
+      if (bestOfOf(m) > 1 && m.kind !== 'cutthroat') { recordChange(m, old, who); if (live) { refreshProvisional(s); maybeAutoAdvance(s); } break; }
+      m.status = 'final'; m.by = who; m.at = Date.now();
+      recordChange(m, old, who);
       s.log.push({ at: Date.now(), msg: `Court ${m.court}: ${m.kind === 'cutthroat' ? m.scores.join('-') : m.s1 + '-' + m.s2} entered by ${m.by}` });
-      if (r.status === 'playing') { refreshProvisional(s); maybeAutoAdvance(s); }
+      if (live) { refreshProvisional(s); maybeAutoAdvance(s); }
+      break;
+    }
+    case 'revertScore': {
+      const { r, m } = findMatch(s, a.matchId); if (!m) throw new Error('Game not found.');
+      const idx = parseInt(a.idx, 10), h = Array.isArray(m.hist) ? m.hist[idx] : null;
+      if (!h || h.at !== a.histAt) throw new Error('That history entry changed. Reload and try again.');
+      if (!h.from || !h.from.final) throw new Error('There is no earlier score to restore for that entry.');
+      const old = snapOf(m);
+      restoreSnap(m, h.from);
+      const nw = snapOf(m);
+      pushHist(m, { at: Date.now(), by: 'Organizer', op: 'revert', from: old.final ? old : null, to: nw });
+      s.log = s.log || [];
+      s.log.push({ at: Date.now(), msg: `Court ${m.court}: score reverted to ${m.kind === 'cutthroat' ? (m.scores || []).join('-') : m.s1 + '-' + m.s2} by Organizer` });
+      if (!s.ended && r.status === 'playing') refreshProvisional(s);
       break;
     }
     case 'setMatchBestOf': {
@@ -455,7 +510,7 @@ function act(s, a, isAdmin) {
       if (r.status === 'done' || m.status === 'final' || (m.games && m.games.length)) throw new Error('This match already has scores. Clear them first to change its length.');
       m.bestOf = +a.bestOf; break;
     }
-    case 'clearScore': { const { r, m } = findMatch(s, a.matchId); if (!m) throw new Error('Game not found.'); m.s1 = m.s2 = null; m.scores = null; m.games = null; m.status = 'pending'; m.by = null; m.at = null; if (r.status === 'playing') refreshProvisional(s); break; }
+    case 'clearScore': { const { r, m } = findMatch(s, a.matchId); if (!m) throw new Error('Game not found.'); const old = snapOf(m); m.s1 = m.s2 = null; m.scores = null; m.games = null; m.status = 'pending'; m.by = null; m.at = null; m.capped = false; recordChange(m, old, 'Organizer'); if (!s.ended && r.status === 'playing') refreshProvisional(s); break; }
     case 'swap': {
       // swap two players within a round (sub a sitter in, or move players between courts)
       const r = s.rounds.find(x => x.id === a.roundId); if (!r) throw new Error('Round not found.');
@@ -480,8 +535,8 @@ function act(s, a, isAdmin) {
 function csv(s) {
   const nm = id => (s.players.find(p => p.id === id) || {}).name || '?';
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const rows = [['round', 'type', 'court', 'kind', 'medal', 'team1', 'team2', 'score1', 'score2', 'status', 'capped', 'entered_by', 'entered_at', 'format', 'bestof', 'games']];
-  for (const r of s.rounds) for (const m of r.matches) rows.push([r.n, r.type, m.court, m.kind, m.medal || '', m.t1.map(nm).join(' & '), m.t2.map(nm).join(' & '), m.kind === 'cutthroat' ? (m.scores || []).join('/') : (m.s1 ?? ''), m.kind === 'cutthroat' ? '' : (m.s2 ?? ''), r.status === 'upcoming' ? 'upcoming' : m.status, m.capped ? 'yes' : '', m.by || '', m.at ? new Date(m.at).toISOString() : '', r.format || '', bestOfOf(m) > 1 ? bestOfOf(m) : '', (m.games || []).map(g => g[0] + '-' + g[1] + (g[2] ? 'c' : '')).join('/')]);
+  const rows = [['round', 'type', 'court', 'kind', 'medal', 'team1', 'team2', 'score1', 'score2', 'status', 'capped', 'entered_by', 'entered_at', 'format', 'bestof', 'games', 'edited']];
+  for (const r of s.rounds) for (const m of r.matches) rows.push([r.n, r.type, m.court, m.kind, m.medal || '', m.t1.map(nm).join(' & '), m.t2.map(nm).join(' & '), m.kind === 'cutthroat' ? (m.scores || []).join('/') : (m.s1 ?? ''), m.kind === 'cutthroat' ? '' : (m.s2 ?? ''), r.status === 'upcoming' ? 'upcoming' : m.status, m.capped ? 'yes' : '', m.by || '', m.at ? new Date(m.at).toISOString() : '', r.format || '', bestOfOf(m) > 1 ? bestOfOf(m) : '', (m.games || []).map(g => g[0] + '-' + g[1] + (g[2] ? 'c' : '')).join('/'), isEdited(m) ? 'yes' : '']);
   rows.push([]); rows.push(['standings_rank', 'player', 'gender', 'W', 'L', 'PF', 'PA', 'PD', 'games', 'sits']);
   S.computeStandings(s).forEach((x, i) => rows.push([i + 1, x.name, x.g, x.w, x.l, x.pf, x.pa, x.pd, x.gp, x.sits]));
   // Extra sections so an import can rebuild sitters, fixed teams, roster and settings.
@@ -859,6 +914,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

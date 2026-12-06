@@ -120,6 +120,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(tickTimers, 1000);
 
 async function act(a, quiet) {
+  if (a && a.type === 'score' && !a.me && route && route.id) { const who = me(); if (who) a.me = who; }
   try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); setState(j); if (!quiet) toast('Saved'); return j; }
   catch (e) { if (e.status === 409) throw e; toast(e.message, 4500); throw e; }
 }
@@ -145,8 +146,42 @@ function fmtSeg(u) {
 function matchOf(r, id) { return r && r.matches.find(m => [...m.t1, ...m.t2].includes(id)); }
 function sideText(ids) { return ids.map(nm).join(' &amp; '); }
 
+// Why a match's score can or cannot be changed in this view. The organizer view and one-device mode can always edit; players
+// can only touch a match they are in (their "I am" pick), in the current round, while the session is open.
+const NOT_YOURS = 'Only players in this match or the organizer can change this score.';
+function editState(r, m, opts) {
+  if (opts.admin || LOCAL) return { ok: true };
+  if (S.ended) return { ok: false, reason: 'This session has ended. Only the organizer can change scores.' };
+  if (r && r.status !== 'playing') return { ok: false, reason: 'Only the organizer can change scores from earlier rounds.' };
+  if (!opts.me) return { ok: false, reason: 'Pick your name under “I am” at the top to score your match. ' + NOT_YOURS };
+  if (![...m.t1, ...m.t2].includes(opts.me)) return { ok: false, reason: NOT_YOURS };
+  return { ok: true };
+}
+const openHist = new Set();
+const fmtAt = at => at ? new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+function snapText(m, sn) {
+  if (!sn) return 'no score';
+  if (m.kind === 'cutthroat') return Array.isArray(sn.scores) ? sn.scores.join('–') : 'no score';
+  if (Array.isArray(sn.games) && sn.games.length) { const g = sn.games.map(x => x[0] + '–' + x[1]).join(', '); return sn.final ? `${sn.s1}–${sn.s2} (${g})` : `games ${g}`; }
+  return sn.s1 == null ? 'no score' : sn.s1 + '–' + sn.s2;
+}
+function histEntryText(m, h) {
+  const to = snapText(m, h.to), from = snapText(m, h.from);
+  return h.op === 'enter' ? `entered ${to}` : h.op === 'clear' ? `cleared (was ${from})` : h.op === 'revert' ? `reverted ${from} → ${to}` : `${from} → ${to}`;
+}
+function histHTML(m, opts) { try { return histHTML0(m, opts); } catch (e) { return ''; } }
+function histHTML0(m, opts) {
+  const hist = Array.isArray(m.hist) ? m.hist : []; if (!hist.length) return '';
+  const items = hist.map((h, i) => ({ h, i })).reverse().map(({ h, i }) => {
+    const canRev = opts.admin && h.from && h.from.final && h.op !== 'enter';
+    return `<li><div class="hl"><span class="small muted">${esc(fmtAt(h.at))}</span> · <b>${esc(h.by || '?')}</b> ${esc(histEntryText(m, h))}</div>${canRev ? `<button type="button" class="btn sec sm revbtn" data-revert="${esc(m.id)}" data-hat="${+h.at}" data-hidx="${i}" data-txt="${esc(snapText(m, h.from))}">↶ Revert to ${esc(snapText(m, h.from))}</button>` : ''}</li>`;
+  }).join('');
+  return `<details class="hist" data-hid="${esc(m.id)}" ${openHist.has(m.id) ? 'open' : ''}><summary>History (${hist.length})</summary><ol>${items}</ol>${opts.admin ? '' : '<p class="small muted">Only the organizer can revert a score.</p>'}</details>`;
+}
 function courtCard(r, m, opts = {}) {
   const fin = m.status === 'final', ct = m.kind === 'cutthroat';
+  const ed = opts.scorable ? editState(r, m, opts) : null;
+  const edited = Array.isArray(m.hist) && m.hist.some(h => h && h.op !== 'enter');
   const mine = opts.me && [...m.t1, ...m.t2].includes(opts.me);
   const w1 = fin && m.s1 > m.s2, w2 = fin && m.s2 > m.s1;
   const medal = m.medal ? `<span class="pill ${m.medal}">${m.medal === 'gold' ? '🥇 Gold match' : '🥉 Bronze match'}</span>` : '';
@@ -154,6 +189,7 @@ function courtCard(r, m, opts = {}) {
   let body;
   if (ct) body = `<div class="team t1"><span class="nm">${m.t1.map((id, i) => nm(id) + (fin && m.scores ? ` <b>${m.scores[i]}</b>` : '')).join(' · ')}</span></div><div class="small muted">Each player keeps their own score. Counts as games played only.</div>`;
   else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
+  if (fin && ed && ed.ok) body = `<div class="scoretap" role="button" tabindex="0" data-score="${esc(m.id)}" aria-label="Edit score for court ${esc(m.court)}">${body}</div>`;
   const bo = ct ? 1 : (m.bestOf || 1), gs = Array.isArray(m.games) ? m.games : [];
   const sw1 = gs.filter(g => g[0] > g[1]).length, sw2 = gs.length - sw1;
   const boPill = bo > 1 ? `<span class="pill">Best of ${bo}</span>` : '';
@@ -162,10 +198,14 @@ function courtCard(r, m, opts = {}) {
   let foot = gamesLine + lenPick;
   if (opts.scorable) {
     if (m.status === 'skipped') foot += `<span class="pill warn">Skipped</span>`;
-    foot += `<div class="row" style="margin-top:8px"><button class="btn ${fin ? 'sec sm' : ''}" data-score="${m.id}">${fin ? 'Fix score' : (bo > 1 && gs.length ? 'Enter next game' : 'Enter score')}</button>${opts.admin && fin ? `<button class="btn bad sm" data-clear="${m.id}">Clear</button>` : ''}</div>`;
+    const lbl = fin ? '✏️ Edit score' : (bo > 1 && gs.length ? 'Enter next game' : 'Enter score');
+    if (ed.ok) foot += `<div class="row editrow" style="margin-top:8px"><button class="btn editbtn ${fin ? 'sec' : ''}" data-score="${esc(m.id)}">${lbl}</button>${opts.admin && fin ? `<button class="btn bad editbtn" data-clear="${esc(m.id)}">Clear</button>` : ''}</div>`;
+    else foot += `<div class="row editrow" style="margin-top:8px"><button class="btn sec editbtn locked" data-locked="${esc(ed.reason)}" aria-disabled="true">🔒 ${fin ? 'Edit score' : 'Enter score'}</button></div><div class="small muted lockwhy">${esc(ed.reason)}</div>`;
     if (fin) foot += `<div class="small muted">Entered by ${esc(m.by || '?')}${m.capped ? ' · time cap' : ''}</div>`;
   } else if (m.status === 'skipped') foot = `<span class="pill warn">Skipped</span>`;
-  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}</span></div>${body}${foot}</div>`;
+  if (fin || (m.hist && m.hist.length)) foot += histHTML(m, opts);
+  const tag = edited ? ` <button type="button" class="pill edited" data-hist="${esc(m.id)}" aria-label="This score was edited. Show history">Edited</button>` : '';
+  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}${tag}</span></div>${body}${foot}</div>`;
 }
 function sittingBox(r, label = 'Sitting out / sub') {
   if (!r.sitting || !r.sitting.length) return '';
@@ -240,14 +280,14 @@ function renderPlayer() {
       const mySide = m.t1.includes(myId) ? m.t1 : m.t2, opp = m.t1.includes(myId) ? m.t2 : m.t1;
       if (m.kind === 'cutthroat') return `<span class="big">Court ${esc(m.court)}</span><br>Cut-throat with ${m.t1.filter(x => x !== myId).map(nm).join(' &amp; ')}`;
       return `<span class="big">Court ${esc(m.court)}</span><br>${mySide.length > 1 ? 'Partner: <b>' + mySide.filter(x => x !== myId).map(nm).join('') + '</b><br>' : ''}vs <b>${sideText(opp)}</b>${m.status === 'final' ? `<br>Final: ${m.t1.includes(myId) ? m.s1 + '–' + m.s2 : m.s2 + '–' + m.s1}` : ''}`; };
-    mine = `<div class="mycard"><div class="row"><div class="grow"><div class="small">NOW ${c ? '· ' + esc(roundLabel(c)) : ''}</div>${desc(c, mc)}</div>${mc && mc.status !== 'final' && S.settings.allowPlayerScores ? `<button class="btn" data-score="${mc.id}">Enter score</button>` : ''}</div><hr style="border-color:rgba(255,255,255,.4)"><div class="small">UP NEXT</div>${desc(u, mu)}</div>`;
+    mine = `<div class="mycard"><div class="row"><div class="grow"><div class="small">NOW ${c ? '· ' + esc(roundLabel(c)) : ''}</div>${desc(c, mc)}</div>${mc && S.settings.allowPlayerScores ? `<button class="btn editbtn" data-score="${mc.id}">${mc.status === 'final' ? '✏️ Edit score' : 'Enter score'}</button>` : ''}</div><hr style="border-color:rgba(255,255,255,.4)"><div class="small">UP NEXT</div>${desc(u, mu)}</div>`;
     if (!P(myId).active) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
   }
   app.innerHTML = `
   <div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
   ${mine}
   ${podiumHTML()}
-  ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
+  ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores, player: true })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { me: myId })).join('')}</div>${sittingBox(u, 'Sitting next')}<p class="small muted">Up next can still change if people check in or out.</p>`) : ''}
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
   <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${qrImg(playerLink(), 170)}</div></div>`;
@@ -259,16 +299,18 @@ function copy(t, org) { const msg = org ? 'Organizer link copied. Anyone with it
 
 // ---------- SCORE MODAL
 function openScore(mid) {
-  if (S && S.ended) { toast('This session has ended. Reopen it to change scores.'); return; }
   let r, m; for (const rr of S.rounds) for (const mm of rr.matches) if (mm.id === mid) { r = rr; m = mm; }
   if (!m) return;
+  const gate = editState(r, m, { admin: route.view === 'admin', me: me() });
+  if (!gate.ok) { toast(gate.reason, 5000); return; }
+  if (S.ended && !confirm('This session has ended. Change this score anyway? Standings will update.')) return;
   if (m.kind !== 'cutthroat' && (m.bestOf || 1) > 1) return openSeries(mid);
   const admin = route.view === 'admin';
   const ct = m.kind === 'cutthroat';
   const modal = $('#modal'); modal.hidden = false;
   const side = (lbl, val, id) => `<div class="side"><div class="nm">${lbl}</div><div class="score-chips" role="group" aria-label="Set score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" class="chip-set" data-set="${id}" data-v="11" aria-label="Set score to 11">+11</button><button type="button" class="chip-set" data-set="${id}" data-v="6" aria-label="Set score to 6">+6</button></div><div class="stepper"><button type="button" data-step="${id}" data-d="-1" aria-label="minus 1">−1</button><input id="${id}" type="number" inputmode="numeric" min="0" max="99" value="${val}" aria-label="score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" data-step="${id}" data-d="1" aria-label="plus 1">+1</button></div></div>`;
   const sides = ct ? m.t1.map((id, i) => side(nm(id), m.scores ? m.scores[i] : 0, 'sc' + i)).join('') : side(sideText(m.t1), m.s1 ?? 0, 'sc0') + side(sideText(m.t2), m.s2 ?? 0, 'sc1');
-  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Enter score"><h2 style="margin-top:0">Court ${esc(m.court)} score</h2><p class="small muted">Game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p><div class="scorer">${sides}</div>
+  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit score' : 'Enter score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} score</h2><p class="small muted">Game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p><div class="scorer">${sides}</div>
   ${ct ? '' : `<label class="chk"><input type="checkbox" id="capped" ${m.capped ? 'checked' : ''}> Time cap (game ended early on time)</label>`}
   ${admin ? `<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>` : ''}
   <div id="scerr" class="warnbox" hidden></div>
@@ -316,11 +358,14 @@ function openSeries(mid) {
     const w1 = gs.filter(g => g[0] > g[1]).length, w2 = gs.length - w1, decided = w1 >= need || w2 >= need;
     const t1 = sideText(m.t1), t2 = sideText(m.t2);
     const lastCap = gs.length && gs[gs.length - 1][2];
-    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Enter series score"><h2 style="margin-top:0">Court ${esc(m.court)} · Best of ${bo}</h2><p class="small muted">First to ${need} games wins. Each game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p>
-    <div class="seriesbox" aria-live="polite"><div class="small"><b>${t1}</b> ${w1}–${w2} <b>${t2}</b></div>${gs.length ? `<ol class="gamelist">${gs.map((g, i) => `<li>Game ${i + 1}: <b>${g[0]}–${g[1]}</b>${g[2] ? ' <span class="small muted">(time cap)</span>' : ''}</li>`).join('')}</ol>` : '<p class="small muted">No games yet.</p>'}${decided ? `<p><span class="pill ok">Series decided</span> ${w1 > w2 ? t1 : t2} won ${Math.max(w1, w2)}–${Math.min(w1, w2)}.</p>` : ''}</div>
+    const plain1 = esc(String(t1).replace(/<[^>]+>/g, '')), plain2 = esc(String(t2).replace(/<[^>]+>/g, ''));
+    const rowHTML = (g, i) => `<div class="gedit" data-gi="${i}"><b class="gl">Game ${i + 1}</b><input id="g${i}a" type="number" inputmode="numeric" min="0" max="99" value="${+g[0]}" aria-label="Game ${i + 1} score for ${plain1}"><span aria-hidden="true">–</span><input id="g${i}b" type="number" inputmode="numeric" min="0" max="99" value="${+g[1]}" aria-label="Game ${i + 1} score for ${plain2}"><label class="chk capk"><input type="checkbox" id="g${i}c" ${g[2] ? 'checked' : ''}> Cap</label><button type="button" class="btn bad sm rmgame" data-rmgame="${i}" aria-label="Remove game ${i + 1}">✕</button></div>`;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit series score' : 'Enter series score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} · Best of ${bo}</h2><p class="small muted">First to ${need} games wins. Each game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p>
+    <div class="seriesbox" aria-live="polite"><div class="small"><b>${t1}</b> ${w1}–${w2} <b>${t2}</b></div>${gs.length ? `<p class="small muted" style="margin:6px 0 2px">Change any game below, or ✕ to remove it, then tap Save changes.</p><div class="gamelist">${gs.map(rowHTML).join('')}</div>` : '<p class="small muted">No games yet.</p>'}${decided ? `<p><span class="pill ok">Series decided</span> ${w1 > w2 ? t1 : t2} won ${Math.max(w1, w2)}–${Math.min(w1, w2)}.</p>` : ''}</div>
     ${decided ? '' : `<h3 style="margin:10px 0 0">Game ${gs.length + 1}</h3><div class="scorer">${scoreSideHTML(t1, 0, 'sc0')}${scoreSideHTML(t2, 0, 'sc1')}</div><label class="chk"><input type="checkbox" id="capped"> Time cap (this game ended early on time)</label>${admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}`}
+    ${decided && admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}
     <div id="scerr" class="warnbox" hidden></div>
-    <div class="row" style="margin-top:12px">${decided ? '' : `<button class="btn grow" id="scsave">Save game ${gs.length + 1}</button>`}${gs.length ? '<button class="btn sec" id="scundo">Remove last game</button>' : ''}<button class="btn sec" id="sccancel">${decided ? 'Done' : 'Close'}</button></div></div>`;
+    <div class="row" style="margin-top:12px">${decided ? '' : `<button class="btn grow" id="scsave">Save game ${gs.length + 1}</button>`}${gs.length ? `<button class="btn ${decided ? 'grow' : 'sec'}" id="scedit">Save changes</button>` : ''}${gs.length ? '<button class="btn sec" id="scundo">Remove last game</button>' : ''}<button class="btn sec" id="sccancel">${decided ? 'Done' : 'Close'}</button></div></div>`;
     $('#sccancel').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
     const markChips = () => modal.querySelectorAll('[data-set]').forEach(b => { const i = $('#' + b.dataset.set); b.setAttribute('aria-pressed', i && String(+i.value) === b.dataset.v ? 'true' : 'false'); });
     modal.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = $('#' + b.dataset.step); i.value = Math.max(0, Math.min(99, (+i.value || 0) + +b.dataset.d)); markChips(); });
@@ -342,16 +387,27 @@ function openSeries(mid) {
       try { await send(games, baseAt); const { m: n } = find(); if (n && n.status === 'final') { toast('Series decided ✓'); draw(); } else { toast('Game saved ✓'); draw(); } }
       catch (e) { fail(e, games); const sv = $('#scsave'); if (sv) sv.disabled = false; }
     };
+    const rows = () => [...modal.querySelectorAll('[data-gi]')].map(el => { const i = el.dataset.gi; return [+$('#g' + i + 'a').value, +$('#g' + i + 'b').value, $('#g' + i + 'c').checked ? 1 : 0]; });
+    modal.querySelectorAll('[data-rmgame]').forEach(b => b.onclick = () => { const el = b.closest('[data-gi]'); el.remove(); modal.querySelectorAll('[data-gi]').forEach((x, k) => { x.querySelector('.gl').textContent = 'Game ' + (k + 1); }); const ee = $('#scedit'); if (ee) ee.textContent = 'Save changes'; });
     const sv = $('#scsave');
-    if (sv) sv.onclick = () => { sv.disabled = true; go2(gs.concat([[+$('#sc0').value, +$('#sc1').value, $('#capped').checked ? 1 : 0]])); };
+    if (sv) sv.onclick = () => { sv.disabled = true; go2(rows().concat([[+$('#sc0').value, +$('#sc1').value, $('#capped').checked ? 1 : 0]])); };
+    const se = $('#scedit'); if (se) se.onclick = () => { se.disabled = true; go2(rows()); };
     const un = $('#scundo'); if (un) un.onclick = () => { un.disabled = true; go2(gs.slice(0, -1)); };
   };
   draw();
 }
 document.addEventListener('click', e => {
+  const lk = e.target.closest('[data-locked]'); if (lk) { toast(lk.dataset.locked, 5000); return; }
+  const hs = e.target.closest('details.hist > summary'); if (hs) { const d = hs.parentElement; if (d.dataset.hid) { if (d.open) openHist.delete(d.dataset.hid); else openHist.add(d.dataset.hid); } return; }
+  const hb = e.target.closest('[data-hist]');
+  if (hb) { openHist.add(hb.dataset.hist); render(); const d = document.querySelector('details.hist[data-hid="' + hb.dataset.hist + '"]'); if (d) { d.scrollIntoView({ block: 'center' }); const sm = d.querySelector('summary'); if (sm) sm.focus({ preventScroll: true }); } return; }
+  const rv = e.target.closest('[data-revert]');
+  if (rv) { if (confirm('Restore the earlier score (' + rv.dataset.txt + ')?' + (S.ended ? '\n\nThis session has ended. Standings will update.' : ''))) act({ type: 'revertScore', matchId: rv.dataset.revert, histAt: +rv.dataset.hat, idx: +rv.dataset.hidx }).catch(() => { }); return; }
   const s = e.target.closest('[data-score]'); if (s) { openScore(s.dataset.score); return; }
-  const c = e.target.closest('[data-clear]'); if (c && confirm('Clear this score?')) act({ type: 'clearScore', matchId: c.dataset.clear });
+  const c = e.target.closest('[data-clear]'); if (c && confirm(S.ended ? 'Clear this score? The session has ended. Standings will update.' : 'Clear this score?')) act({ type: 'clearScore', matchId: c.dataset.clear });
 });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('scoretap')) { e.preventDefault(); openScore(e.target.dataset.score); } });
+document.addEventListener('toggle', e => { const d = e.target; if (d && d.classList && d.classList.contains('hist') && d.dataset.hid) { if (d.open) openHist.add(d.dataset.hid); else openHist.delete(d.dataset.hid); } }, true);
 
 // ---------- ADMIN
 function renderAdmin() {
@@ -382,7 +438,7 @@ function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
     return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${standingsTable()}</div>`
-      + (done.length ? `<h2>Rounds</h2>${done.map(r => `<details class="card" open><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: false, admin: false })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}` : '');
+      + (done.length ? `<h2>Rounds</h2>${done.map(r => `<details class="card" open><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: true, admin: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}` : '');
   }
   const c = cur(), u = upc();
   let h = '';

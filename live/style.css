@@ -150,3 +150,24 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .orgwarn{background:#fdecec;border:2px solid #b42318;color:#7a1410;border-radius:12px;padding:14px 16px;margin:8px 0 12px;font-size:16px;line-height:1.45}
 .orgwarn b{display:inline-block;font-size:18px;line-height:1.35;margin-bottom:4px}
 [data-theme=dark] .orgwarn{background:#3b1212;border-color:#ff6b5e;color:#ffe1dd}
+
+/* ---- score editing: tap-to-edit, history, edited tag ---- */
+.scoretap{cursor:pointer;border-radius:12px;padding:2px 6px;margin:0 -6px;min-height:44px;-webkit-tap-highlight-color:transparent}
+.scoretap:hover{background:var(--chip)}
+.scoretap:focus-visible,.editbtn:focus-visible,.pill.edited:focus-visible,.hist summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.editbtn{min-height:48px;font-size:16px;padding:10px 18px}
+.editbtn.locked{opacity:.65;border-style:dashed;cursor:help}
+.lockwhy{margin-top:6px}
+.pill.edited{background:var(--warnbg);color:var(--warn);border:1px solid var(--warn);cursor:pointer;position:relative;font-family:inherit;margin-left:4px}
+.pill.edited::after{content:"";position:absolute;inset:-14px -8px}
+.hist{margin-top:8px;border-top:1px dashed var(--line);padding-top:2px}
+.hist summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:14px;font-weight:700;color:var(--muted);list-style:revert}
+.hist ol{margin:0 0 6px;padding-left:0;list-style:none}
+.hist li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.hist li:last-child{border-bottom:0}
+.hist .revbtn{min-height:44px;margin-top:6px}
+.gedit{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.gedit .gl{min-width:58px}
+.gedit input[type=number]{width:62px;min-height:44px;font-size:20px;font-weight:800;text-align:center;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.gedit .capk{margin:0 0 0 2px;min-height:44px;display:inline-flex;align-items:center;gap:4px}
+.gedit .rmgame{min-height:44px;min-width:44px;margin-left:auto;padding:4px 10px}

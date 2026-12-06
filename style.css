@@ -225,4 +225,3 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .pill.claimed { background: var(--ok); color: var(--card); }
 .pill.unclaimed { opacity: .75; }
 .playingas { gap: 6px; }
-.watchnote { color: var(--warn, #b65c00); }

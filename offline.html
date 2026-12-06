@@ -236,7 +236,6 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .pill.claimed { background: var(--ok); color: var(--card); }
 .pill.unclaimed { opacity: .75; }
 .playingas { gap: 6px; }
-.watchnote { color: var(--warn, #b65c00); }
 
 </style>
 </head>
@@ -1927,9 +1926,11 @@ function parseRoute() {
   const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print|watch)|\/p\/([A-Za-z0-9_-]{1,100}))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print|watch))?\/?$/);
   if (!m) return { view: 'home' };
   const id = m[1]; const q = new URLSearchParams(qs);
-  let view = m[2] || 'player';
+  // A bare #/s/<id> is the spectator view. /watch is kept as an alias. Only /p/<code> is a player link
+  // (a stored code on this device is not enough — that would turn the spectator link into a player link).
+  let view = m[2] || (m[3] ? 'player' : (REMOTE ? 'watch' : 'player'));
   if (q.get('key')) { LS.set('pz-key-' + id, q.get('key')); }
-  const pcode = REMOTE && view === 'player' ? (m[3] || LS.get('pz-pcode-' + id, null)) : null;
+  const pcode = REMOTE && view === 'player' ? (m[3] || null) : null;
   return { view, id, pcode, key: view === 'admin' || view === 'print' ? (q.get('key') || LS.get('pz-key-' + id, null)) : null };
 }
 const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { } };
@@ -1938,16 +1939,23 @@ const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { } };
 // Without a valid code the page opens as the spectator view. With it, each phone claims one name and gets a claim token
 // from the server; scores are only accepted with the code + that token. One-device (offline) mode has no codes: it is a
 // single device acting as organizer, so there is nobody to keep out.
-const NO_CODE_NOTE = 'Ask the organizer for the player link to enter scores.';
+// Spectator is the normal way to follow along, so this is a quiet hint, not a warning.
+const SPECTATOR_NOTE = 'To enter scores, use the player link from the organizer.';
+const BAD_CODE_NOTE = 'This player link isn’t valid. Ask the organizer for the current player link to enter scores.';
+function normalizeSpectatorUrl() {
+  if (!REMOTE || !route || route.view !== 'watch' || !route.id) return;
+  const want = '#/s/' + route.id;
+  if ((location.hash || '').split('?')[0] !== want) history.replaceState(null, '', location.pathname + location.search + want);
+}
 async function resolvePlayerAccess() {
   const id = route.id, code = route.pcode;
-  if (!code) { route.view = 'watch'; route.note = NO_CODE_NOTE; return; }
+  if (!code) { route.view = 'watch'; route.note = SPECTATOR_NOTE; normalizeSpectatorUrl(); return; }
   let ok = false;
   try { const r = await window.PLRemote.rpc('pl_check_code', { p_id: id, p_code: code }); ok = !!(r && r.ok); }
   catch (e) { ok = e.status === 0 && code === LS.get('pz-pcode-' + id, null); }
   if (!ok) {
     if (code === LS.get('pz-pcode-' + id, null)) lsDel('pz-pcode-' + id);
-    route.view = 'watch'; route.pcode = null; route.note = NO_CODE_NOTE; return;
+    route.view = 'watch'; route.pcode = null; route.note = BAD_CODE_NOTE; normalizeSpectatorUrl(); return;
   }
   LS.set('pz-pcode-' + id, code);
   const tok = LS.get('pz-ptok-' + id, null);
@@ -1989,7 +1997,7 @@ function renderClaim() {
     : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}</span></button>`;
   app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">Pick your name to see your games and enter your scores. Each name can be picked on one phone only.</p>
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
-  <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id, 'watch')}">Just watching</a></div>
+  <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id)}">Just watching</a></div>
   <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
   app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
 }
@@ -2249,7 +2257,7 @@ function podiumHTML() {
   return `<div class="card"><h2>🏆 Podium</h2><div class="podium"><div class="s">🥈<br>${sideText(L(g))}</div><div class="g">🥇<br>${sideText(W(g))}</div>${b && b.status === 'final' ? `<div class="b">🥉<br>${sideText(W(b))}</div>` : '<div class="b">🥉<br><span class="small">bronze pending</span></div>'}</div></div>`;
 }
 function playerLink() { if (LOCAL) return location.href.split('#')[0] + '#/player'; if (!REMOTE) return abs(sl(S.id)); const c = playerCodeHere(); return c ? abs(sl(S.id, 'p/' + c)) : null; }
-function spectatorLink() { return LOCAL ? location.href.split('#')[0] + '#/watch' : abs(sl(S.id, 'watch')); }
+function spectatorLink() { return LOCAL ? location.href.split('#')[0] + '#/watch' : abs(sl(S.id)); }
 function qrImg(u, size = 200) { if (LOCAL) return ''; const dim = size ? ` style="width:${size}px;height:${size}px"` : ''; if (REMOTE) return `<div class="qr"${dim} role="img" aria-label="QR code for ${esc(u)}">${window.PLRemote.qrSvg(u)}</div>`; return `<div class="qr"${dim}><img src="/qr.svg?t=${encodeURIComponent(u)}" alt="QR code for ${esc(u)}"${dim}></div>`; }
 
 // keep typed values across re-renders
@@ -2316,7 +2324,7 @@ function copy(t, org) { const msg = org ? 'Organizer link copied. Anyone with it
 
 // ---------- SPECTATOR VIEW (read-only in the UI: courts, scores, standings, history; no scoring or "I am")
 function watchBanner() {
-  return `<div class="card watchban" role="status"><b>Spectator view — follow along</b><p class="small muted" style="margin:4px 0 0">Courts, scores and standings update live. You can’t enter or change scores from this page.</p>${route && route.note ? `<p class="small watchnote" id="watchnote" style="margin:6px 0 0"><b>${esc(route.note)}</b></p>` : ''}</div>`;
+  return `<div class="card watchban" role="status"><b>Spectator view — follow along</b><p class="small muted" style="margin:4px 0 0">Courts, scores and standings update live. You can’t enter or change scores from this page.</p>${route && route.note ? `<p class="small muted" id="watchnote" style="margin:6px 0 0">${esc(route.note)}</p>` : ''}</div>`;
 }
 function watchRounds(done) {
   if (!done.length) return '';
@@ -2886,7 +2894,9 @@ function mineRow(s, state) {
   let sub = `<span class="small muted">${esc(date)}</span>`;
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
-  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id, 'watch') : (s.code ? sl(s.id, 'p/' + s.code) : sl(s.id));
+  const pcode = (s && s.code) || LS.get('pz-pcode-' + s.id, null);
+  const playerHref = pcode ? sl(s.id, 'p/' + pcode) : sl(s.id);
+  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id) : playerHref;
   const roleLabel = role === 'organizer' ? 'Organizer' : role === 'spectator' ? 'Spectator' : 'Player';
   const label = `<span class="pill role-${role}">${roleLabel}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
@@ -2894,10 +2904,10 @@ function mineRow(s, state) {
   const links = state === 'gone'
     ? `<button type="button" class="btn sm sec" data-forget="${esc(s.id)}">Remove</button>`
     : (role === 'organizer'
-      ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a><a class="btn sec sm" href="${sl(s.id, 'watch')}">Spectator view</a>${del}${rm}`
+      ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a>${pcode ? `<a class="btn sec sm" href="${playerHref}">Player view</a>` : ''}<a class="btn sec sm" href="${sl(s.id)}">Spectator view</a>${del}${rm}`
       : role === 'spectator'
-        ? `<a class="btn sm" href="${sl(s.id, 'watch')}">Spectator view</a>${rm}`
-        : `<a class="btn sm" href="${s.code ? sl(s.id, 'p/' + s.code) : sl(s.id)}">Player view</a>${rm}`);
+        ? `<a class="btn sm" href="${sl(s.id)}">Spectator view</a>${rm}`
+        : `<a class="btn sm" href="${playerHref}">Player view</a>${rm}`);
   return `<div class="row minerow" data-sid="${esc(s.id)}" data-role="${role}"><span class="grow"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a> ${label}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
@@ -3007,7 +3017,8 @@ function boot() {
   if (window.PZTerms && !window.PZTerms.ok()) { window.PZTerms.ensure(() => boot()); return; }
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
-  if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Player view</a></p></div>`; return; }
+  if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Spectator view</a></p></div>`; return; }
+  if (REMOTE && route.view === 'watch') { if (!route.note) route.note = SPECTATOR_NOTE; normalizeSpectatorUrl(); }
   if (REMOTE && route.view === 'player') {
     const r0 = route;
     app.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>';

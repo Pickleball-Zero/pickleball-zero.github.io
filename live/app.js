@@ -1157,8 +1157,9 @@ function renderHome() {
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list and settings in your browser on this device only, and you can remove them anytime.</p></div>
-  ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}`;
+  ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
   bindMineList();
+  if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (REMOTE && mine.length) refreshMineList();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -1176,6 +1177,15 @@ function renderHome() {
   };
 }
 
+// ---------- LEAGUES (multi-phone only; the pages live in live/league.js)
+function leagueHelpers() {
+  return { app, $, esc, LS, toast, qrImg, medalIcon, api, rememberSession, HOME,
+    cleanName: (v, n) => (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(v, n) : String(v || '').trim().slice(0, n)),
+    copy: (t, org) => { const msg = org ? 'League organizer link copied. Anyone with it can change or delete this league. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'League organizer link (keep private):' : 'Copy this link:', t); }); },
+    setHeader: name => { $('#sessname').textContent = name || ''; } };
+}
+const leaguesOn = () => REMOTE && !!window.PLLeagueUI && !!window.PLLeagueCalc;
+
 // ---------- boot
 function renderTermsPage() {
   document.body.classList.remove('tv');
@@ -1186,9 +1196,11 @@ function renderTermsPage() {
   else app.querySelector('#termsbody').innerHTML = `<p><a href="${esc(href)}">Open the Terms of Use</a></p>`;
 }
 function boot() {
+  if (window.PLLeagueUI) window.PLLeagueUI.stop();
   route = parseRoute();
   if (route.view === 'terms') { renderTermsPage(); return; }
   if (window.PZTerms && !window.PZTerms.ok()) { window.PZTerms.ensure(() => boot()); return; }
+  if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Spectator view</a></p></div>`; return; }

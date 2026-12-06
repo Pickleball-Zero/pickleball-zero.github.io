@@ -26,6 +26,17 @@ The multi-phone home page keeps a private list of sessions opened on that device
 
 An organizer can delete a session from the database (Data tab, or the home list when this device has the organizer link). That is separate from removing an entry on this device. Player links cannot delete.
 
+## Leagues (multi-phone)
+
+Link weekly sessions into one league (home page → Leagues). The league has its own private organizer link (`#/l/<id>/admin?key=…`) and a public link (`#/l/<id>`) with an Overall tab and a tab per week. Each week is a normal session in any format; add a new one from the league, or an existing one you organize (its organizer link is required).
+
+- **Week order:** PD % (points won ÷ points played), then point differential per game, then win %.
+- **Points view** (official by default): place points `round(10 × (N − place + 1) ÷ N, 1)` for N players that week, plus 2 per week played. Most points wins.
+- **Tiers view:** All weeks (crowns the champion), then Best N−1 … Best 1, combining each player's best weeks by adding up points won and played. Players only appear in tiers they qualify for.
+- Names match ignoring capitals and extra spaces; the organizer can merge two names into one player and undo it. The organizer picks which view is official.
+
+/live/ needs migration `012_leagues.sql`.
+
 ## Releasing
 
 Run `node tools/bump-version.js` before every push. It stamps a new build version into `version.json`, the pages and every script/style link, syncs the shared files into `live/`, and rebuilds `offline.html`. Open pages check `version.json` and show a tap-to-refresh bar when a newer build exists; it never reloads by itself. To show a short maintenance notice, run `node tools/bump-version.js --message "text"` (and `--clear-message` to remove it); you can also edit `version.json` directly and push, no code change needed.

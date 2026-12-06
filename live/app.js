@@ -343,17 +343,49 @@ function tickTimers() {
   });
 }
 const RANK_LABEL = { wins: 'Ranked by win %, then wins, point differential (PD), points for.', points: 'Ranked by total points scored (PF), then point differential (PD), win %, wins.', diff: 'Ranked by point differential (PD), then points for (PF), win %, wins.' };
+const RANK_LABEL_PG = { wins: 'Ranked by win %, then wins, average point differential per game (PD/G), average points per game (PF/G).', points: 'Ranked by average points per game (PF/G), then PD/G, win %, wins.', diff: 'Ranked by average point differential per game (PD/G), then PF/G, win %, wins.' };
 const rankBy = () => (S.settings && S.settings.rankBy) || 'wins';
+const perGame = () => !!S.perGame;
 function rankByPicker(id) {
   const sel = id || 'rankbysel';
   const opts = [['wins', 'Wins (win %)'], ['points', 'Total points scored'], ['diff', 'Point differential']];
-  return `<div class="row rankpick"><label><b>Rank by</b> <select id="${sel}" aria-label="Rank by">${opts.map(([k, l]) => `<option value="${k}" ${rankBy() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
+  return `<div class="row rankpick"><label><b>Rank by</b> <select id="${sel}" aria-label="Rank by">${opts.map(([k, l]) => `<option value="${k}" ${rankBy() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${perGamePicker()}</div>${perGameHint()}`;
 }
+// Totals / Per game toggle (organizer only). Per game ranks by win %, PD per game and points per game, so players who played
+// more games don't win on volume. Auto until the organizer picks; after that it stays as picked.
+function perGamePicker() {
+  const on = perGame();
+  return `<div class="seg pgseg" role="group" aria-label="Totals or per game"><button type="button" data-pg="false" aria-pressed="${!on}">Totals</button><button type="button" data-pg="true" aria-pressed="${on}">Per game</button></div>`;
+}
+function perGameHint() {
+  const on = perGame();
+  const why = S.perGameAuto ? (on ? 'Automatic: players have played different numbers of games, so standings are per game. Pick a mode to lock it.' : 'Automatic: everyone has played the same number of games. Pick a mode to lock it.') : 'Saved for this session.';
+  return `<p class="small muted pghint" id="pghint">${on ? 'Per game: win %, average PD and average points per game, so players with more games aren’t ahead just for playing more.' : 'Totals: raw wins, point differential and points.'} ${why}</p>`;
+}
+const MEDAL = { gold: ['🥇', 'Gold'], silver: ['🥈', 'Silver'], bronze: ['🥉', 'Bronze'] };
+const medalIcon = m => m && MEDAL[m] ? `<span class="medal ${m}" role="img" aria-label="${MEDAL[m][1]} medal">${MEDAL[m][0]}</span>` : '';
+const sgn = n => (n > 0 ? '+' : '') + n;
+const f1 = n => { const v = Math.round(n * 10) / 10; return (Object.is(v, -0) ? 0 : v).toFixed(1); };
+const sf1 = n => { const v = Math.round(n * 10) / 10; return (v > 0 ? '+' : '') + (Object.is(v, -0) ? 0 : v).toFixed(1); };
 function standingsTable(limit) {
   const rows = S.standings.filter(s => s.gp > 0 || s.active);
   if (!rows.length) return '<p class="muted">No games yet.</p>';
   const list = limit ? rows.slice(0, limit) : rows;
-  return `<div class="tablewrap"><table><thead><tr><th>#</th><th>Player</th><th>W</th><th>L</th>${limit && rankBy() === 'points' ? '<th class="rk">PF</th>' : ''}<th${rankBy() === 'diff' ? ' class="rk"' : ''}>PD</th>${limit ? '' : `<th${rankBy() === 'points' ? ' class="rk"' : ''}>PF</th><th>PA</th><th>GP</th><th>Sat</th>`}</tr></thead><tbody>${list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td><td>${s.w}</td><td>${s.l}</td>${limit && rankBy() === 'points' ? `<td class="rk">${s.pf}</td>` : ''}<td${rankBy() === 'diff' ? ' class="rk"' : ''}>${s.pd > 0 ? '+' : ''}${s.pd}</td>${limit ? '' : `<td${rankBy() === 'points' ? ' class="rk"' : ''}>${s.pf}</td><td>${s.pa}</td><td>${s.gp}</td><td>${s.sits}</td>`}</tr>`).join('')}</tbody></table></div>${S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>PD</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${t.pd}</td></tr>`).join('')}</tbody></table></div>` : ''}<p class="small muted" id="rankedby">${RANK_LABEL[rankBy()]} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
+  const by = rankBy(), pg = perGame();
+  const rk = k => by === k ? ' class="rk"' : '';
+  // Column set: per game swaps the totals for win %, PD/G and PF/G; GP is always shown. Medals sit beside the value they rank.
+  const cols = pg
+    ? [['W', s => s.w], ['L', s => s.l], ['Win %', s => medalIcon(s.medals && s.medals.w) + (s.w + s.l ? Math.round(s.pct * 100) + '%' : '–'), 'wins'], ['PD/G', s => medalIcon(s.medals && s.medals.pd) + (s.gm ? sf1(s.pdg) : '–'), 'diff'], ['PF/G', s => medalIcon(s.medals && s.medals.pf) + (s.gm ? f1(s.pfg) : '–'), 'points'], ['GP', s => s.gp]]
+    : [['W', s => medalIcon(s.medals && s.medals.w) + s.w], ['L', s => s.l], ['PD', s => medalIcon(s.medals && s.medals.pd) + sgn(s.pd), 'diff'], ['PF', s => medalIcon(s.medals && s.medals.pf) + s.pf, 'points'], ['PA', s => s.pa], ['GP', s => s.gp]];
+  let use = cols;
+  if (limit) use = pg ? cols.filter(c => ['W', 'L', 'Win %', 'PD/G', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF/G')) : cols.filter(c => ['W', 'L', 'PD', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF'));
+  const th = c => `<th${c[2] && rk(c[2]) ? rk(c[2]) : ''}${c[0] === 'GP' ? ' title="Games played"' : ''}>${c[0]}</th>`;
+  const td = (c, s) => { const v = c[1](s); const med = typeof v === 'string' && v.indexOf('class="medal') >= 0; return `<td${c[2] && rk(c[2]) ? rk(c[2]) : ''}${med ? ' class="hasmedal"' : ''}>${v}</td>`.replace(/<td class="rk" class="hasmedal">/, '<td class="rk hasmedal">'); };
+  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
+  const hasMedals = rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
+  const teams = S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>${pg ? 'PD/G' : 'PD'}</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${pg ? sf1(t.pdg || 0) : t.pd}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const legend = hasMedals ? `<p class="small muted medalkey" id="medalkey">🥇🥈🥉 Top 3 in each column, ranked on its own${pg ? ' (per game)' : ''}; ties share a medal, and a tie for gold means the next player gets bronze.</p>` : '';
+  return `<div class="tablewrap"><table class="standtbl${pg ? ' pgmode' : ''}"><thead><tr><th>#</th><th>Player</th>${use.map(th).join('')}${limit ? '' : '<th>Sat</th>'}</tr></thead><tbody>${body}</tbody></table></div>${teams}${legend}<p class="small muted" id="rankedby">${(pg ? RANK_LABEL_PG : RANK_LABEL)[by]} ${pg ? 'GP is games played; per-game values use scored games (a best-of series counts each game it played).' : ''} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
 }
 function podiumHTML() {
   const r = lastMedal(); if (!r || r.status === 'upcoming') return '';
@@ -695,7 +727,7 @@ function adminSettings() {
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const ck = (id, v, l) => `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${l}</label>`;
   return `<div class="card"><h2 style="margin-top:0">Session</h2><div class="row"><input id="sname" data-keep="sname" value="${esc(S.name)}" aria-label="Session name" class="grow"><button class="btn sm" data-act="rename">Rename</button></div></div>
-  <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
+  <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><div class="row" style="margin-top:8px"><b>Standings</b>${perGamePicker()}</div>${perGameHint()}<p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
   <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']], fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
   <div class="card"><h2 style="margin-top:0">Games</h2><div class="row"><label>Game to ${sel('gameTo', [[11, '11'], [15, '15'], [21, '21'], [7, '7'], [9, '9']], s.gameTo)}</label><label>Win by ${sel('winBy', [[2, '2'], [1, '1']], s.winBy)}</label><label>Time cap ${sel('timeCapMin', [[0, 'none'], [10, '10 min'], [12, '12 min'], [15, '15 min'], [18, '18 min'], [20, '20 min'], [25, '25 min']], s.timeCapMin)}</label></div>
   <div class="row" style="margin-top:8px"><label>Match length ${sel('bestOf', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOf || 1)}</label><label>Medal / finale games ${sel('bestOfMedal', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOfMedal || 1)}</label></div><p class="small muted">A series ends when one side wins 2 games (best of 3) or 3 games (best of 5). Standings count match wins; every game's points count toward points and point differential. Changing this only affects rounds that haven’t started; you can also set the length per court on the Board.</p>
@@ -819,6 +851,7 @@ function bindAdmin() {
   const bos = $('#bestofsel'); if (bos) bos.onchange = () => act({ type: 'settings', settings: { bestOf: +bos.value } });
   const setRank = el => { if (el) el.onchange = () => act({ type: 'settings', settings: { rankBy: el.value } }); };
   setRank($('#rankbysel')); setRank($('#rankBy'));
+  app.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { perGame: b.dataset.pg === 'true' } }));
   const mc = $('#medalCounts'); if (mc) mc.onchange = () => act({ type: 'settings', settings: { medalCounts: mc.checked } });
   const setOrder = ord => act({ type: 'settings', settings: { courtOrder: ord } });
   app.querySelectorAll('[data-cup],[data-cdown]').forEach(b => b.onclick = () => { const ord = window.PLEngine.orderedCourts(S); const c = +(b.dataset.cup || b.dataset.cdown), i = ord.indexOf(c), j = b.dataset.cup ? i - 1 : i + 1; if (i < 0 || j < 0 || j >= ord.length) return; [ord[i], ord[j]] = [ord[j], ord[i]]; setOrder(ord); });

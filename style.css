@@ -226,3 +226,19 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .pill.claimed { background: var(--ok); color: var(--card); }
 .pill.unclaimed { opacity: .75; }
 .playingas { gap: 6px; }
+
+/* standings: category medals, per-game toggle */
+.medal{font-size:15px;line-height:1;margin-right:2px;vertical-align:-1px}
+td.hasmedal{white-space:nowrap}
+.pgseg{margin-left:8px}
+.pgseg button{min-width:76px;font-size:14px}
+.pghint{margin:2px 0 10px}
+.medalkey{margin:6px 0 0}
+.rankpick{align-items:center;flex-wrap:wrap;gap:6px}
+@media (max-width:480px){
+  .standtbl{font-size:14px}
+  .standtbl th,.standtbl td{padding:8px 3px}
+  .standtbl th:first-child,.standtbl td:first-child{padding-left:2px;width:1%}
+  .standtbl th:nth-child(4),.standtbl td:nth-child(4){padding-left:9px}
+  .standtbl .medal{font-size:13px;margin-right:1px}
+}

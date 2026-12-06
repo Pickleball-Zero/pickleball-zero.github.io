@@ -19,7 +19,9 @@ function newSessionObj(id, adminKey, name, demo) {
 }
 function publicView(s, admin) {
   const st = S.computeStandings(s);
-  const o = { ...s, standings: st, teamStandings: S.teamStandings(s, st), serverTime: Date.now() };
+  // perGame = the view actually in use (organizer's pick, else automatic while games played differ); perGameAuto = no pick yet
+  const pgPick = s.settings && s.settings.perGame;
+  const o = { ...s, standings: st, teamStandings: S.teamStandings(s, st), perGame: S.perGameOn(s, st), perGameAuto: pgPick !== true && pgPick !== false, serverTime: Date.now() };
   if (!admin) { delete o.adminKey; o.log = s.log.slice(-30); }
   return o;
 }
@@ -435,6 +437,17 @@ function act(s, a, isAdmin) {
       let regen = st.preferMixed != null || st.smallCourt != null;
       if (st.format != null) { if (!FORMATS.includes(st.format)) throw new Error('Unknown format.'); if (o.format !== st.format) { o.format = st.format; regen = true; } if (a.pickNext && s.nextMode !== 'regular') { s.nextMode = 'regular'; regen = true; } }
       if (st.rankBy != null) { if (!S.RANK_BY.includes(st.rankBy)) throw new Error('Unknown ranking.'); if ((o.rankBy || 'wins') !== st.rankBy) { o.rankBy = st.rankBy; regen = true; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Ranking changed to ' + ({ wins: 'wins', points: 'total points', diff: 'point differential' })[st.rankBy] + '.' }); } }
+      if (st.perGame !== undefined) {
+        // Totals / Per game. true or false is the organizer's pick and sticks; 'auto' (or null) goes back to the automatic default.
+        const v = (st.perGame === 'auto' || st.perGame === null) ? null : st.perGame;
+        if (v !== null && v !== true && v !== false) throw new Error('Unknown standings view.');
+        const was = o.perGame === true || o.perGame === false ? o.perGame : null;
+        if (v !== was) {
+          if (v === null) delete o.perGame; else o.perGame = v;
+          regen = true; s.log = s.log || [];
+          s.log.push({ at: Date.now(), msg: v === null ? 'Standings view set to automatic.' : 'Standings view changed to ' + (v ? 'per game' : 'totals') + '.' });
+        }
+      }
       for (const k of ['bestOf', 'bestOfMedal']) if (st[k] != null) { if (![1, 3, 5].includes(+st[k])) throw new Error('Match length must be a single game, best of 3 or best of 5.'); if (o[k] !== +st[k]) { o[k] = +st[k]; applyBestOfToUpcoming(s); } }
       if (Array.isArray(st.courtOrder)) { const ord = st.courtOrder.map(x => parseInt(x, 10)).filter((x, i, a) => x > 0 && x < 1000 && a.indexOf(x) === i); if (JSON.stringify(ord) !== JSON.stringify(o.courtOrder || [])) { o.courtOrder = ord; if (resultsDriven(fmtOf(s))) regen = true; } }
       if (regen) regenUpcoming(s);
@@ -533,20 +546,24 @@ function act(s, a, isAdmin) {
     default: throw new Error('Unknown action');
   }
 }
+const yn0 = v => v ? 'yes' : 'no';
 function csv(s) {
   const nm = id => (s.players.find(p => p.id === id) || {}).name || '?';
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
   const rows = [['round', 'type', 'court', 'kind', 'medal', 'team1', 'team2', 'score1', 'score2', 'status', 'capped', 'entered_by', 'entered_at', 'format', 'bestof', 'games', 'edited']];
   for (const r of s.rounds) for (const m of r.matches) rows.push([r.n, r.type, m.court, m.kind, m.medal || '', m.t1.map(nm).join(' & '), m.t2.map(nm).join(' & '), m.kind === 'cutthroat' ? (m.scores || []).join('/') : (m.s1 ?? ''), m.kind === 'cutthroat' ? '' : (m.s2 ?? ''), r.status === 'upcoming' ? 'upcoming' : m.status, m.capped ? 'yes' : '', m.by || '', m.at ? new Date(m.at).toISOString() : '', r.format || '', bestOfOf(m) > 1 ? bestOfOf(m) : '', (m.games || []).map(g => g[0] + '-' + g[1] + (g[2] ? 'c' : '')).join('/'), isEdited(m) ? 'yes' : '']);
-  rows.push([]); rows.push(['standings_rank', 'player', 'gender', 'W', 'L', 'PF', 'PA', 'PD', 'games', 'sits']);
-  S.computeStandings(s).forEach((x, i) => rows.push([i + 1, x.name, x.g, x.w, x.l, x.pf, x.pa, x.pd, x.gp, x.sits]));
+  // The trailing columns are new: win %, PD and PF per game, whether per-game ranking is in use, and the category medals.
+  const stRows = S.computeStandings(s), pgUse = S.perGameOn(s, stRows);
+  const f1 = v => (Math.round(v * 10) / 10).toFixed(1);
+  rows.push([]); rows.push(['standings_rank', 'player', 'gender', 'W', 'L', 'PF', 'PA', 'PD', 'games', 'sits', 'win_pct', 'pd_per_game', 'pf_per_game', 'ranked_per_game', 'medal_wins', 'medal_pd', 'medal_pf']);
+  stRows.forEach((x, i) => rows.push([i + 1, x.name, x.g, x.w, x.l, x.pf, x.pa, x.pd, x.gp, x.sits, x.w + x.l ? Math.round(x.pct * 100) : '', x.gm ? f1(x.pdg) : '', x.gm ? f1(x.pfg) : '', yn0(pgUse), x.medals.w || '', x.medals.pd || '', x.medals.pf || '']));
   // Extra sections so an import can rebuild sitters, fixed teams, roster and settings.
   // Older exports stop after standings; importCsv accepts both shapes.
   const yn = v => v ? 'yes' : 'no';
   const stt = s.settings || {};
   rows.push([]);
-  rows.push(['session', 'name', 'gameTo', 'winBy', 'timeCapMin', 'preferMixed', 'smallCourt', 'medalCounts', 'allowPlayerScores', 'nextMode', 'medalFormat', 'format', 'courtOrder', 'rankBy', 'bestOf', 'bestOfMedal']);
-  rows.push(['session', s.name || '', stt.gameTo, stt.winBy, stt.timeCapMin, yn(stt.preferMixed), stt.smallCourt || 'auto', yn(stt.medalCounts), yn(stt.allowPlayerScores !== false), s.nextMode || '', s.medalFormat || '', fmtOf(s), (stt.courtOrder || []).join(' '), S.RANK_BY.includes(stt.rankBy) ? stt.rankBy : 'wins', clampBest(stt.bestOf), clampBest(stt.bestOfMedal)]);
+  rows.push(['session', 'name', 'gameTo', 'winBy', 'timeCapMin', 'preferMixed', 'smallCourt', 'medalCounts', 'allowPlayerScores', 'nextMode', 'medalFormat', 'format', 'courtOrder', 'rankBy', 'bestOf', 'bestOfMedal', 'perGame']);
+  rows.push(['session', s.name || '', stt.gameTo, stt.winBy, stt.timeCapMin, yn(stt.preferMixed), stt.smallCourt || 'auto', yn(stt.medalCounts), yn(stt.allowPlayerScores !== false), s.nextMode || '', s.medalFormat || '', fmtOf(s), (stt.courtOrder || []).join(' '), S.RANK_BY.includes(stt.rankBy) ? stt.rankBy : 'wins', clampBest(stt.bestOf), clampBest(stt.bestOfMedal), stt.perGame === true ? 'on' : stt.perGame === false ? 'off' : 'auto']);
   rows.push([]);
   rows.push(['team', 'player1', 'player2']);
   for (const t of s.teams || []) rows.push(['team', nm(t.p1), nm(t.p2)]);
@@ -813,6 +830,8 @@ function importCsv(text, opts) {
     if (cell(row, hm, 'bestofmedal') !== '') o.bestOfMedal = clampBest(cell(row, hm, 'bestofmedal'));
     const rb = cell(row, hm, 'rankby').toLowerCase();
     if (S.RANK_BY.includes(rb)) o.rankBy = rb;
+    const pgv = cell(row, hm, 'pergame').toLowerCase();
+    if (pgv === 'on' || pgv === 'yes' || pgv === 'true') o.perGame = true; else if (pgv === 'off' || pgv === 'no' || pgv === 'false') o.perGame = false;
     const co = cell(row, hm, 'courtorder');
     if (co) o.courtOrder = co.split(/[^0-9]+/).map(x => parseInt(x, 10)).filter(x => x > 0 && x < 1000);
     const mf = cell(row, hm, 'medalformat');

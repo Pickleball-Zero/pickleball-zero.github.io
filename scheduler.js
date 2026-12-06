@@ -280,7 +280,8 @@ function structuredRound(c) {
   const by = (opts.settings && opts.settings.rankBy) || 'wins';
   const recMap = new Map(st.map(x => [x.id, x]));
   // a player's record as one number: win % (wins), points scored (points) or point differential (diff)
-  const recVal = id => { const x = recMap.get(id); if (!x) return 0; return by === 'points' ? x.pf : by === 'diff' ? x.pd : (x.w + x.l ? x.w / (x.w + x.l) : 0.5) + x.w * 0.001; };
+  const pgOn = perGameOn({ settings: opts.settings }, st);
+  const recVal = id => { const x = recMap.get(id); if (!x) return 0; return by === 'points' ? (pgOn ? x.pfg : x.pf) : by === 'diff' ? (pgOn ? x.pdg : x.pd) : (x.w + x.l ? x.w / (x.w + x.l) : 0.5) + x.w * 0.001; };
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.length);
   if (fmt === 'ladder' && !ladderRounds.length && !anyGames) return null; // first round: random draw, courts in ladder order
   if (fmt === 'swiss' && !anyGames) return null;
@@ -436,33 +437,80 @@ function bonusMatches(pairs, rk) {
 // ---- standings
 function computeStandings(session) {
   const st = new Map();
-  for (const p of session.players) st.set(p.id, { id: p.id, name: p.name, g: p.g, w: 0, l: 0, pf: 0, pa: 0, gp: 0, sits: 0, active: p.active, removed: !!p.removed });
+  for (const p of session.players) st.set(p.id, { id: p.id, name: p.name, g: p.g, w: 0, l: 0, pf: 0, pa: 0, gp: 0, gd: 0, gm: 0, sits: 0, active: p.active, removed: !!p.removed });
   for (const r of session.rounds) {
     if (r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) (r.sitting || []).forEach(id => st.has(id) && st.get(id).sits++);
     if (r.type === 'medal' && !session.settings.medalCounts) continue;
     for (const m of r.matches) {
       if (m.status !== 'final') continue;
       const ids = [...m.t1, ...m.t2];
-      ids.forEach(id => st.has(id) && st.get(id).gp++);
+      ids.forEach(id => { const s = st.get(id); if (s) { s.gp++; if (r.status === 'done') s.gd++; } });
       if (m.kind === 'cutthroat') continue; // fun game: counts toward games played only
       const w1 = m.s1 > m.s2; // for a best-of series s1/s2 are games won: the match winner takes the win
       // points come from every game played (a series stores its games); a single game uses its score
       const hasGames = Array.isArray(m.games) && m.games.length > 0;
       const p1 = hasGames ? m.games.reduce((n, g) => n + g[0], 0) : m.s1, p2 = hasGames ? m.games.reduce((n, g) => n + g[1], 0) : m.s2;
-      for (const id of m.t1) { const s = st.get(id); if (!s) continue; s.pf += p1; s.pa += p2; w1 ? s.w++ : s.l++; }
-      for (const id of m.t2) { const s = st.get(id); if (!s) continue; s.pf += p2; s.pa += p1; w1 ? s.l++ : s.w++; }
+      // gm = individual scored games (a best-of series counts every game it played), the base for per-game point averages;
+      // a series is still ONE match for wins/losses/GP, so win % = wins / (wins + losses) matches.
+      const ng = hasGames ? m.games.length : 1;
+      for (const id of m.t1) { const s = st.get(id); if (!s) continue; s.pf += p1; s.pa += p2; s.gm += ng; w1 ? s.w++ : s.l++; }
+      for (const id of m.t2) { const s = st.get(id); if (!s) continue; s.pf += p2; s.pa += p1; s.gm += ng; w1 ? s.l++ : s.w++; }
     }
   }
   const arr = [...st.values()].filter(s => !s.removed);
-  arr.forEach(s => { s.pd = s.pf - s.pa; s.pct = (s.w + s.l) ? s.w / (s.w + s.l) : 0; });
-  arr.sort(rankCmp(session.settings && session.settings.rankBy));
+  arr.forEach(s => { s.pd = s.pf - s.pa; s.pct = (s.w + s.l) ? s.w / (s.w + s.l) : 0; s.pdg = s.gm ? s.pd / s.gm : 0; s.pfg = s.gm ? s.pf / s.gm : 0; });
+  const pg = perGameOn(session, arr);
+  arr.sort(rankCmp(session.settings && session.settings.rankBy, pg));
+  assignMedals(arr, pg);
   return arr;
+}
+// "Per game" view: ranks and medals use win %, average point differential and average points per scored game, so players
+// with more games don't win on volume. settings.perGame = true/false is the organizer's pick and is never changed
+// automatically; when it is unset the view turns on by itself while players' games played differ.
+function perGameOn(session, rows) {
+  const v = session && session.settings && session.settings.perGame;
+  if (v === true || v === false) return v;
+  // Compare games in finished rounds only, so courts that report at different moments mid-round don't flip the view.
+  const gps = (rows || []).filter(s => s.gd > 0).map(s => s.gd);
+  return gps.length > 1 && Math.max(...gps) !== Math.min(...gps);
+}
+// Category medals. Each column ranks on its own. Standard competition ranking ("1224"): rank = 1 + number of players strictly
+// ahead, so two golds make the next player bronze (no silver), and two silvers leave no bronze. Tied players share a medal.
+// Totals: W/L = most wins, then fewest losses; PD = point differential; PF = points scored.
+// Per game: win %, PD per game, PF per game. A medal needs a real result (a win, PD above 0, points above 0), and a column
+// where every ranked player is tied gets no medals.
+function assignMedals(arr, pg) {
+  // val = the column's sort key for anyone who has a result, else null; win = does that key earn a medal at all
+  const cats = [
+    ['w', pg ? s => s.w + s.l > 0 ? s.pct : null : s => s.w + s.l > 0 ? s.w * 1000 - s.l : null, pg ? s => s.pct > 0 : s => s.w > 0],
+    ['pd', pg ? s => s.gm > 0 ? s.pdg : null : s => s.gm > 0 ? s.pd : null, v => v > 0],
+    ['pf', pg ? s => s.gm > 0 ? s.pfg : null : s => s.gm > 0 ? s.pf : null, v => v > 0]
+  ];
+  const names = ['gold', 'silver', 'bronze'];
+  arr.forEach(s => { s.medals = { w: null, pd: null, pf: null }; });
+  for (const [k, val, earns] of cats) {
+    const pool = arr.map(s => ({ s, v: val(s) })).filter(x => x.v !== null).map(x => ({ s: x.s, v: Math.round(x.v * 1e9) / 1e9 }));
+    if (pool.length < 2 || pool.every(x => x.v === pool[0].v)) continue; // nobody to separate: no medals
+    pool.forEach(x => {
+      const rank = 1 + pool.filter(y => y.v > x.v).length;
+      if (rank <= 3 && (k === 'w' ? earns(x.s) : earns(x.v))) x.s.medals[k] = names[rank - 1];
+    });
+  }
 }
 // "Rank by": wins (win %, default), points (total points scored), or diff (point differential).
 // Every option falls back through the other measures, then name, so the order is always stable.
 const RANK_BY = ['wins', 'points', 'diff'];
-function rankCmp(by) {
+function rankCmp(by, pg) {
   const nm = (a, b) => (a.name || '').localeCompare(b.name || '');
+  if (pg) {
+    // Per game: same key order as the totals modes, with PD and PF as per-game averages. Players with no games go last.
+    const r = x => Math.round(x * 1e9) / 1e9;
+    const none = (a, b) => (a.gm > 0 ? 0 : 1) - (b.gm > 0 ? 0 : 1);
+    const pdg = (a, b) => r(b.pdg) - r(a.pdg), pfg = (a, b) => r(b.pfg) - r(a.pfg), pct = (a, b) => r(b.pct) - r(a.pct);
+    if (by === 'points') return (a, b) => none(a, b) || pfg(a, b) || pdg(a, b) || pct(a, b) || b.w - a.w || nm(a, b);
+    if (by === 'diff') return (a, b) => none(a, b) || pdg(a, b) || pfg(a, b) || pct(a, b) || b.w - a.w || nm(a, b);
+    return (a, b) => none(a, b) || pct(a, b) || b.w - a.w || pdg(a, b) || pfg(a, b) || nm(a, b);
+  }
   if (by === 'points') return (a, b) => b.pf - a.pf || b.pd - a.pd || b.pct - a.pct || b.w - a.w || nm(a, b);
   if (by === 'diff') return (a, b) => b.pd - a.pd || b.pf - a.pf || b.pct - a.pct || b.w - a.w || nm(a, b);
   return (a, b) => b.pct - a.pct || b.w - a.w || b.pd - a.pd || b.pf - a.pf || nm(a, b);
@@ -472,9 +520,9 @@ function teamStandings(session, ind) {
   const out = [];
   for (const t of session.teams) {
     const a = by.get(t.p1), b = by.get(t.p2); if (!a || !b) continue;
-    out.push({ teamId: t.id, ids: [t.p1, t.p2], name: a.name + ' & ' + b.name, w: Math.min(a.w, b.w), l: Math.min(a.l, b.l), pd: Math.round((a.pd + b.pd) / 2), pct: (a.pct + b.pct) / 2, pf: (a.pf + b.pf) / 2 });
+    out.push({ teamId: t.id, ids: [t.p1, t.p2], name: a.name + ' & ' + b.name, w: Math.min(a.w, b.w), l: Math.min(a.l, b.l), pd: Math.round((a.pd + b.pd) / 2), pct: (a.pct + b.pct) / 2, pf: (a.pf + b.pf) / 2, gm: Math.min(a.gm, b.gm), pdg: (a.pdg + b.pdg) / 2, pfg: (a.pfg + b.pfg) / 2 });
   }
-  out.sort(rankCmp(session.settings && session.settings.rankBy));
+  out.sort(rankCmp(session.settings && session.settings.rankBy, perGameOn(session, ind)));
   return out;
 }
 
@@ -505,5 +553,5 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { rankCmp, RANK_BY, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;

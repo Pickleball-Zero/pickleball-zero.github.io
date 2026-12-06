@@ -183,6 +183,20 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .gedit .capk{margin:0 0 0 2px;min-height:44px;display:inline-flex;align-items:center;gap:4px}
 .gedit .rmgame{min-height:44px;min-width:44px;margin-left:auto;padding:4px 10px}
 
+/* ---- spectator view ---- */
+.watchban{border-left:5px solid var(--brand)}
+.shareqrs{margin-top:12px}
+.shareqrs .qr{margin:8px auto}
+.pill.role-spectator{background:transparent;color:var(--muted);border:1px solid var(--line)}
+@media (min-width: 768px){
+  body.watch .team{font-size:26px}
+  body.watch .team .sc{font-size:40px}
+  body.watch .court .cn b{font-size:32px}
+  body.watch .standings-watch{font-size:20px}
+  body.watch .standings-watch table{font-size:20px}
+  body.watch .standings-watch th,body.watch .standings-watch td{padding:10px 12px}
+}
+
 </style>
 </head>
 <body>
@@ -1866,10 +1880,10 @@ applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.document
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 function parseRoute() {
-  if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
+  if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
   let pathPart = location.pathname, qs = location.search;
   if (REMOTE) { const h = location.hash.replace(/^#/, ''); const i = h.indexOf('?'); pathPart = i >= 0 ? h.slice(0, i) : h; qs = i >= 0 ? h.slice(i) : ''; }
-  const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print))?\/?$/);
+  const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print|watch))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print|watch))?\/?$/);
   if (!m) return { view: 'home' };
   const id = m[1]; const q = new URLSearchParams(qs);
   let view = m[2] || 'player';
@@ -1893,8 +1907,8 @@ async function load() {
     const j = await api('/api/s/' + id);
     if (!routeStill(id, view)) return 'stale';
     setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : '');
-    if (S && (view === 'admin' || view === 'player')) {
-      rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : 'player');
+    if (S && (view === 'admin' || view === 'player' || view === 'watch')) {
+      rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : view === 'watch' ? 'spectator' : 'player');
     }
     return 'ok';
   }
@@ -2021,7 +2035,7 @@ function histHTML0(m, opts) {
     const canRev = opts.admin && h.from && h.from.final && h.op !== 'enter';
     return `<li><div class="hl"><span class="small muted">${esc(fmtAt(h.at))}</span> · <b>${esc(h.by || '?')}</b> ${esc(histEntryText(m, h))}</div>${canRev ? `<button type="button" class="btn sec sm revbtn" data-revert="${esc(m.id)}" data-hat="${+h.at}" data-hidx="${i}" data-txt="${esc(snapText(m, h.from))}">↶ Revert to ${esc(snapText(m, h.from))}</button>` : ''}</li>`;
   }).join('');
-  return `<details class="hist" data-hid="${esc(m.id)}" ${openHist.has(m.id) ? 'open' : ''}><summary>History (${hist.length})</summary><ol>${items}</ol>${opts.admin ? '' : '<p class="small muted">Only the organizer can revert a score.</p>'}</details>`;
+  return `<details class="hist" data-hid="${esc(m.id)}" ${openHist.has(m.id) ? 'open' : ''}><summary>History (${hist.length})</summary><ol>${items}</ol>${opts.admin || opts.watch ? '' : '<p class="small muted">Only the organizer can revert a score.</p>'}</details>`;
 }
 function courtCard(r, m, opts = {}) {
   const fin = m.status === 'final', ct = m.kind === 'cutthroat';
@@ -2085,6 +2099,7 @@ function podiumHTML() {
   return `<div class="card"><h2>🏆 Podium</h2><div class="podium"><div class="s">🥈<br>${sideText(L(g))}</div><div class="g">🥇<br>${sideText(W(g))}</div>${b && b.status === 'final' ? `<div class="b">🥉<br>${sideText(W(b))}</div>` : '<div class="b">🥉<br><span class="small">bronze pending</span></div>'}</div></div>`;
 }
 function playerLink() { return LOCAL ? location.href.split('#')[0] + '#/player' : abs(sl(S.id)); }
+function spectatorLink() { return LOCAL ? location.href.split('#')[0] + '#/watch' : abs(sl(S.id, 'watch')); }
 function qrImg(u, size = 200) { if (LOCAL) return ''; if (REMOTE) return `<div class="qr" style="width:${size}px;height:${size}px" role="img" aria-label="QR code for ${esc(u)}">${window.PLRemote.qrSvg(u)}</div>`; return `<div class="qr"><img src="/qr.svg?t=${encodeURIComponent(u)}" alt="QR code for ${esc(u)}" style="width:${size}px;height:${size}px"></div>`; }
 
 // keep typed values across re-renders
@@ -2095,7 +2110,7 @@ function render() {
   if (!S) return;
   if (app.contains(document.activeElement) && document.activeElement.matches('input:not([data-keep]),select') && route.view === 'admin' && tab === 'players') { pendingRender = true; return; }
   const snap = snapshotInputs();
-  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else renderPlayer();
+  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else renderPlayer();
   restoreInputs(snap); tickTimers();
 }
 let pendingRender = false;
@@ -2114,6 +2129,7 @@ function renderPlayer() {
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
     $('#mesel').onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
+  const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
     return;
   }
   const c = cur(), u = upc(), myId = me();
@@ -2140,8 +2156,33 @@ function renderPlayer() {
   $('#sharebtn').onclick = sharePlayer;
 }
 async function sharePlayer() { const u = playerLink(); if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
+async function shareSpectator() { const u = spectatorLink(); if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Follow along on Pickleball Zero — scores and standings (spectator view)', url: u }); return; } catch (e) { } } copy(u); }
 function copy(t, org) { const msg = org ? 'Organizer link copied. Anyone with it can change or delete this session. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Organizer link (keep private):' : 'Copy this link:', t); }); }
 
+// ---------- SPECTATOR VIEW (read-only in the UI: courts, scores, standings, history; no scoring or "I am")
+function watchBanner() {
+  return `<div class="card watchban" role="status"><b>Spectator view — follow along</b><p class="small muted" style="margin:4px 0 0">Courts, scores and standings update live. You can’t enter or change scores from this page.</p></div>`;
+}
+function watchRounds(done) {
+  if (!done.length) return '';
+  return `<h2>Rounds</h2>` + done.map(r => `<details class="card"${r === done[0] ? ' open' : ''}><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { watch: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('');
+}
+function renderWatch() {
+  document.body.classList.add('watch');
+  const c = cur(), u = upc();
+  const done = S.rounds.filter(r => r.status === 'done').reverse();
+  if (S.ended) {
+    app.innerHTML = `${watchBanner()}${endedBanner()}${podiumHTML()}<h2>Final standings</h2><div class="card standings-watch">${standingsTable()}</div>${watchRounds(done)}`;
+    return;
+  }
+  const now = c
+    ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { watch: true })).join('')}</div>${sittingBox(c)}`
+    : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn’t started round 1 yet. This page updates by itself.</p></div>`;
+  const next = !u ? '' : nextPending(u)
+    ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>`
+    : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { watch: true })).join('')}</div>${sittingBox(u, 'Sitting next')}`;
+  app.innerHTML = `${watchBanner()}${podiumHTML()}${now}${next}<h2>Standings</h2><div class="card standings-watch">${standingsTable()}</div>${done.length ? `<h2>Earlier rounds</h2>${done.map(r => `<details class="card"><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { watch: true })).join('')}</div>${sittingBox(r)}</details>`).join('')}` : ''}`;
+}
 // ---------- SCORE MODAL
 function openScore(mid) {
   let r, m; for (const rr of S.rounds) for (const mm of rr.matches) if (mm.id === mid) { r = rr; m = mm; }
@@ -2391,10 +2432,10 @@ function adminSettings() {
   <div class="row" style="margin-top:10px"><button class="btn" data-act="saveSettings">Save settings</button></div></div>`;
 }
 function adminShare() {
-  if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show players the <b>TV</b> view, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV view in a second browser tab or on a tablet mirrored to a TV; it updates as you score.</p></div>`;
-  const pl = playerLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
+  if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show the <b>TV</b> view on a screen, the <b>Spectator</b> view for a read-only phone or tablet, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/watch">Spectator view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV or Spectator view in a second browser tab or on a tablet; it updates as you score.</p></div>`;
+  const pl = playerLink(), sp = spectatorLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
   const row = (l, u, org) => `<div style="margin:8px 0"><b>${l}</b><div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}"${org ? ' data-orgcopy="1"' : ''}>Copy</button></div></div>`;
-  return `<div class="card"><h2 style="margin-top:0">Player link</h2><p>Text this to players or let them scan the QR. They can see their next game and enter scores.</p>${row('Player view', pl)}<div class="row"><button class="btn" id="sharebtn">Share…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div style="margin-top:12px">${qrImg(pl, 240)}</div></div>
+  return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>${row('Player view', pl)}${row('Spectator view', sp)}<div class="row"><button class="btn" id="sharebtn">Share player link…</button><button class="btn sec" id="sharespectator">Share spectator link…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div class="shareqrs">${qrImg(pl, 200)}<div class="small muted" style="text-align:center;margin-bottom:8px">Player</div>${qrImg(sp, 200)}<div class="small muted" style="text-align:center">Spectator</div></div></div>
   <div class="card">${row('TV / big screen', tv)}</div>
   <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${row('Organizer', ad, true)}</div>`;
 }
@@ -2507,6 +2548,7 @@ function bindAdmin() {
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy, !!b.dataset.orgcopy));
   app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const id = b.dataset.swap; act({ type: 'swap', roundId: id, a: $(`[data-swapa="${id}"]`).value, b: $(`[data-swapb="${id}"]`).value }); });
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
+  const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
 }
 async function adminAct(k) {
@@ -2636,15 +2678,17 @@ function openDeleteDialog(sess) {
 function sessionRole(s) {
   if (s && s.role === 'organizer') return 'organizer';
   if (s && s.role === 'player') return 'player';
+  if (s && s.role === 'spectator') return 'spectator';
   return (s && s.key) ? 'organizer' : 'player';
 }
+const ROLE_RANK = { spectator: 1, player: 2, organizer: 3 };
 function rememberSession(id, key, name, role) {
   if (!id) return;
   const l = LS.get('pz-mine', []);
   const prev = l.find(x => x.id === id);
   const want = role || (key ? 'organizer' : 'player');
-  const wasOrg = prev && sessionRole(prev) === 'organizer';
-  const nextRole = (want === 'organizer' || wasOrg) ? 'organizer' : 'player';
+  const prevRole = prev ? sessionRole(prev) : null;
+  const nextRole = (ROLE_RANK[want] || 0) > (ROLE_RANK[prevRole] || 0) ? want : (prevRole || want);
   const nextKey = nextRole === 'organizer' ? (key || (prev && prev.key) || null) : null;
   const nextName = name || (prev && prev.name) || 'Session';
   const rest = l.filter(x => x.id !== id);
@@ -2668,15 +2712,18 @@ function mineRow(s, state) {
   let sub = `<span class="small muted">${esc(date)}</span>`;
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
-  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : sl(s.id);
-  const label = `<span class="pill role-${role}">${role === 'organizer' ? 'Organizer' : 'Player'}</span>`;
+  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id, 'watch') : sl(s.id);
+  const roleLabel = role === 'organizer' ? 'Organizer' : role === 'spectator' ? 'Spectator' : 'Player';
+  const label = `<span class="pill role-${role}">${roleLabel}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
   const del = (role === 'organizer' && s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
   const links = state === 'gone'
     ? `<button type="button" class="btn sm sec" data-forget="${esc(s.id)}">Remove</button>`
     : (role === 'organizer'
-      ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a>${del}${rm}`
-      : `<a class="btn sm" href="${sl(s.id)}">Player view</a>${rm}`);
+      ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a><a class="btn sec sm" href="${sl(s.id, 'watch')}">Spectator view</a>${del}${rm}`
+      : role === 'spectator'
+        ? `<a class="btn sm" href="${sl(s.id, 'watch')}">Spectator view</a>${rm}`
+        : `<a class="btn sm" href="${sl(s.id)}">Player view</a>${rm}`);
   return `<div class="row minerow" data-sid="${esc(s.id)}" data-role="${role}"><span class="grow"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a> ${label}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
@@ -2748,7 +2795,7 @@ function renderHome() {
   $('#sessname').textContent = '';
   app.innerHTML = `<div class="card"><h1>🏓 Pickleball Zero</h1><p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
   <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
-  <p class="small muted">You'll get a private organizer link and a player link to share. No accounts.</p>
+  <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list and settings in your browser on this device only, and you can remove them anytime.</p></div>
@@ -2790,8 +2837,8 @@ function boot() {
   const bootId = route.id, bootView = route.view;
   load().then(st => {
     if (!route || route.id !== bootId || route.view !== bootView) return;
-    if (st === 'ok' && S && (route.view === 'admin' || route.view === 'player')) {
-      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : 'player');
+    if (st === 'ok' && S && (route.view === 'admin' || route.view === 'player' || route.view === 'watch')) {
+      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player');
     }
     if (st === 'ok' && route.view !== 'print') startLive();
     let notes = null;
@@ -2800,7 +2847,7 @@ function boot() {
     if (notes && notes.length) showImportNotes(notes);
   });
 }
-if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv'); S = null; stopLive(); boot(); });
+if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
 boot();
 })();
 

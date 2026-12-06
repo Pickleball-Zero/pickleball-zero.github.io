@@ -171,3 +171,17 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .gedit input[type=number]{width:62px;min-height:44px;font-size:20px;font-weight:800;text-align:center;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
 .gedit .capk{margin:0 0 0 2px;min-height:44px;display:inline-flex;align-items:center;gap:4px}
 .gedit .rmgame{min-height:44px;min-width:44px;margin-left:auto;padding:4px 10px}
+
+/* ---- spectator view ---- */
+.watchban{border-left:5px solid var(--brand)}
+.shareqrs{margin-top:12px}
+.shareqrs .qr{margin:8px auto}
+.pill.role-spectator{background:transparent;color:var(--muted);border:1px solid var(--line)}
+@media (min-width: 768px){
+  body.watch .team{font-size:26px}
+  body.watch .team .sc{font-size:40px}
+  body.watch .court .cn b{font-size:32px}
+  body.watch .standings-watch{font-size:20px}
+  body.watch .standings-watch table{font-size:20px}
+  body.watch .standings-watch th,body.watch .standings-watch td{padding:10px 12px}
+}

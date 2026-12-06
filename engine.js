@@ -67,6 +67,7 @@ function genRound(s, mode, fmtOverride) {
   if (resultsDriven(format)) { r.provisional = true; r.basis = roundSig(cur(s)); }
   return r;
 }
+function hasPlayed(s, pid) { return s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(pid))); }
 function regenUpcoming(s) {
   if (s.ended) return;
   const u = upc(s);
@@ -377,7 +378,7 @@ function leavePlayer(s, a, str) {
 }
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
+const ADMIN = new Set(['absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -386,7 +387,11 @@ function act(s, a, isAdmin) {
     throw new Error('This session has ended. Reopen it to make changes.');
   }
   const str = v => cleanName(v, NAME_MAX.player);
+  // Players who self-registered from the player link (server sets regPending) join the pool like organizer-added players:
+  // the organizer's next action first rebuilds the upcoming round so they can be scheduled.
+  if (isAdmin && s.regPending) { delete s.regPending; regenUpcoming(s); }
   switch (t) {
+    case 'absorbRegistrations': break;
     case 'endSession': endSession(s); break;
     case 'reopen': reopenSession(s); break;
     case 'addPlayers': {
@@ -408,8 +413,9 @@ function act(s, a, isAdmin) {
     }
     case 'removePlayer': {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
-      const used = s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
-      if (used) { p.removed = true; p.active = false; } else s.players.splice(s.players.indexOf(p), 1);
+      // A name can only be removed before it has played. After that, use Leave (keeps their results in the standings).
+      if (hasPlayed(s, p.id)) throw new Error(p.name + ' has already played (or is on court now). Use Leave instead, so their games stay in the standings.');
+      s.players.splice(s.players.indexOf(p), 1);
       s.teams = s.teams.filter(tm => tm.p1 !== p.id && tm.p2 !== p.id);
       regenUpcoming(s); break;
     }
@@ -433,6 +439,7 @@ function act(s, a, isAdmin) {
       if (+st.winBy >= 1 && +st.winBy <= 5) o.winBy = +st.winBy;
       if (st.timeCapMin != null) o.timeCapMin = Math.max(0, Math.min(120, +st.timeCapMin || 0));
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
+      if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
       let regen = st.preferMixed != null || st.smallCourt != null;
       if (st.format != null) { if (!FORMATS.includes(st.format)) throw new Error('Unknown format.'); if (o.format !== st.format) { o.format = st.format; regen = true; } if (a.pickNext && s.nextMode !== 'regular') { s.nextMode = 'regular'; regen = true; } }
@@ -934,6 +941,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, isEdited, NOT_YOURS, NEED_ME };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

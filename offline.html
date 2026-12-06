@@ -254,6 +254,18 @@ td.hasmedal{white-space:nowrap}
   .standtbl .medal{font-size:13px;margin-right:1px}
 }
 
+/* claimed / self-registered check, registration */
+.vchk{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--ok,#0b8a4f);color:var(--card,#fff);font-size:11px;font-weight:900;line-height:1;vertical-align:1px;margin-left:2px;flex:none}
+.plist .pl-namefield .vchk{position:absolute;right:10px;top:50%;transform:translateY(-50%);margin:0;pointer-events:none}
+.plist .pl-name.has-team .pl-namefield .vchk{right:42px}
+.plist .pl-namefield.verified input.nm{padding-right:2rem}
+.plist .pl-name.has-team .pl-namefield.verified input.nm{padding-right:4rem}
+.vlegend{margin:6px 0 0}
+.regcard{margin:12px 0 0;border:2px solid var(--brand)}
+.regcard input{width:100%;margin-top:4px}
+.pill.selfreg{background:transparent;border:1px solid var(--ok,#0b8a4f);color:var(--ok,#0b8a4f)}
+.playingas #switchme{white-space:nowrap}
+
 </style>
 </head>
 <body>
@@ -956,6 +968,7 @@ function genRound(s, mode, fmtOverride) {
   if (resultsDriven(format)) { r.provisional = true; r.basis = roundSig(cur(s)); }
   return r;
 }
+function hasPlayed(s, pid) { return s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(pid))); }
 function regenUpcoming(s) {
   if (s.ended) return;
   const u = upc(s);
@@ -1266,7 +1279,7 @@ function leavePlayer(s, a, str) {
 }
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
+const ADMIN = new Set(['absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -1275,7 +1288,11 @@ function act(s, a, isAdmin) {
     throw new Error('This session has ended. Reopen it to make changes.');
   }
   const str = v => cleanName(v, NAME_MAX.player);
+  // Players who self-registered from the player link (server sets regPending) join the pool like organizer-added players:
+  // the organizer's next action first rebuilds the upcoming round so they can be scheduled.
+  if (isAdmin && s.regPending) { delete s.regPending; regenUpcoming(s); }
   switch (t) {
+    case 'absorbRegistrations': break;
     case 'endSession': endSession(s); break;
     case 'reopen': reopenSession(s); break;
     case 'addPlayers': {
@@ -1297,8 +1314,9 @@ function act(s, a, isAdmin) {
     }
     case 'removePlayer': {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
-      const used = s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
-      if (used) { p.removed = true; p.active = false; } else s.players.splice(s.players.indexOf(p), 1);
+      // A name can only be removed before it has played. After that, use Leave (keeps their results in the standings).
+      if (hasPlayed(s, p.id)) throw new Error(p.name + ' has already played (or is on court now). Use Leave instead, so their games stay in the standings.');
+      s.players.splice(s.players.indexOf(p), 1);
       s.teams = s.teams.filter(tm => tm.p1 !== p.id && tm.p2 !== p.id);
       regenUpcoming(s); break;
     }
@@ -1322,6 +1340,7 @@ function act(s, a, isAdmin) {
       if (+st.winBy >= 1 && +st.winBy <= 5) o.winBy = +st.winBy;
       if (st.timeCapMin != null) o.timeCapMin = Math.max(0, Math.min(120, +st.timeCapMin || 0));
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
+      if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
       let regen = st.preferMixed != null || st.smallCourt != null;
       if (st.format != null) { if (!FORMATS.includes(st.format)) throw new Error('Unknown format.'); if (o.format !== st.format) { o.format = st.format; regen = true; } if (a.pickNext && s.nextMode !== 'regular') { s.nextMode = 'regular'; regen = true; } }
@@ -1823,7 +1842,7 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, isEdited, NOT_YOURS, NEED_ME };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -1835,7 +1854,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
   const DATE = '2026-12-05';
   const KEY = 'pz-terms-v1';
   const SUMMARY = ["Pickleball Zero is a free tool for organizing games, provided as is, with no promises about scores, standings, or uptime.", "Play is at your own risk. The app only organizes games; you are responsible for your own health and safety.", "Names and scores stay on this device, and in a hosted database if you use the multi-phone version. Only enter names of people who agree, and do not enter sensitive personal information. Anyone with a session link can see that session.", "By tapping I agree, you accept the Terms."];
-  const FULL_HTML = "<p class=\"muted\">Effective December 5, 2026</p>\n<p>These terms are between you and <b>Pickleball Zero</b>. They apply to this website and the Pickleball Zero apps, including the one-device, offline, and multi-phone versions.</p>\n<p>Questions? Open a <a href=\"https://github.com/Pickleball-Zero/pickleball-zero.github.io/issues\">GitHub issue on the project</a>.</p>\n\n<h2>A free service, provided as is</h2>\n<p>Pickleball Zero is free. It is provided \u201cas is\u201d and \u201cas available.\u201d We make no warranties, express or implied, including about the accuracy of scores, standings, or schedules, or about uptime or that the service will be error-free or uninterrupted.</p>\n\n<h2>Limitation of liability</h2>\n<p>To the fullest extent the law allows, Pickleball Zero is not liable for indirect, incidental, special, or consequential damages, for lost data, or for disputes over results or standings, whether or not we were told that such harm might happen. Your only remedy for dissatisfaction is to stop using the service.</p>\n\n<h2>Play at your own risk</h2>\n<p>Pickleball is a physical activity. You play at your own risk. This app only organizes games. It does not supervise play or provide medical or safety advice. Players are responsible for their own health, safety, and any injuries. If you have any doubt about whether you should play, consult a doctor first.</p>\n\n<h2>Your data</h2>\n<p>Player names and scores are stored on the device you use. If you use the multi-phone version, they are also stored in a hosted database so other phones in the session can see them. This site uses no cookies or tracking. Your session list and settings are saved in your browser on this device only, and you can remove them anytime.</p>\n<p>Only enter names of people who agree to be included. Do not enter sensitive personal information (for example, medical details, payment data, or government ID numbers).</p>\n<p>Sessions may be deleted at any time. Anyone who has a link to a session can see that session, including names, games, and scores. Share organizer links only with people you trust.</p>\n\n<h2>Acceptable use</h2>\n<p>Do not abuse the service, try to disrupt it, break into it, or overload it. Do not impersonate another person or misrepresent who you are.</p>\n\n<h2>No affiliation</h2>\n<p>Pickleball Zero is not affiliated with DUPR, USA Pickleball, any city, parks department, or other government body, or any facility or club.</p>\n\n<h2>Changes to these terms</h2>\n<p>These terms may change. If they do, we may ask you to accept the new version before you keep using the app. Continued use after a change means you accept the updated terms.</p>\n\n<h2>Severability</h2>\n<p>If a court finds any part of these terms unenforceable, the rest still applies.</p>\n\n<p class=\"small muted\">This page is for your information and is not legal advice.</p>";
+  const FULL_HTML = "<p class=\"muted\">Effective December 5, 2026</p>\n<p>These terms are between you and <b>Pickleball Zero</b>. They apply to this website and the Pickleball Zero apps, including the one-device, offline, and multi-phone versions.</p>\n<p>Questions? Open a <a href=\"https://github.com/Pickleball-Zero/pickleball-zero.github.io/issues\">GitHub issue on the project</a>.</p>\n\n<h2>A free service, provided as is</h2>\n<p>Pickleball Zero is free. It is provided \u201cas is\u201d and \u201cas available.\u201d We make no warranties, express or implied, including about the accuracy of scores, standings, or schedules, or about uptime or that the service will be error-free or uninterrupted.</p>\n\n<h2>Limitation of liability</h2>\n<p>To the fullest extent the law allows, Pickleball Zero is not liable for indirect, incidental, special, or consequential damages, for lost data, or for disputes over results or standings, whether or not we were told that such harm might happen. Your only remedy for dissatisfaction is to stop using the service.</p>\n\n<h2>Play at your own risk</h2>\n<p>Pickleball is a physical activity. You play at your own risk. This app only organizes games. It does not supervise play or provide medical or safety advice. Players are responsible for their own health, safety, and any injuries. If you have any doubt about whether you should play, consult a doctor first.</p>\n\n<h2>Your data</h2>\n<p>Player names and scores are stored on the device you use. If you use the multi-phone version, they are also stored in a hosted database so other phones in the session can see them. This site uses no cookies or tracking. Your session list, settings, the name you picked in each session, and the last name you used (to fill it in next time) are saved in your browser on this device only, and you can remove them anytime.</p>\n<p>Only enter names of people who agree to be included. Do not enter sensitive personal information (for example, medical details, payment data, or government ID numbers).</p>\n<p>Sessions may be deleted at any time. Anyone who has a link to a session can see that session, including names, games, and scores. Share organizer links only with people you trust.</p>\n\n<h2>Acceptable use</h2>\n<p>Do not abuse the service, try to disrupt it, break into it, or overload it. Do not impersonate another person or misrepresent who you are.</p>\n\n<h2>No affiliation</h2>\n<p>Pickleball Zero is not affiliated with DUPR, USA Pickleball, any city, parks department, or other government body, or any facility or club.</p>\n\n<h2>Changes to these terms</h2>\n<p>These terms may change. If they do, we may ask you to accept the new version before you keep using the app. Continued use after a change means you accept the updated terms.</p>\n\n<h2>Severability</h2>\n<p>If a court finds any part of these terms unenforceable, the rest still applies.</p>\n\n<p class=\"small muted\">This page is for your information and is not legal advice.</p>";
 
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -2065,7 +2084,7 @@ async function claimName(pid) {
   if (!confirm(`You're playing as ${name}. This locks your name to this phone.`)) return;
   try {
     const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: route.pcode, p_player_id: pid });
-    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player);
+    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
     toast(`You're playing as ${r.name}`);
     render(); load();
   } catch (e) {
@@ -2073,18 +2092,57 @@ async function claimName(pid) {
     load();
   }
 }
+function regOpen() { return !S.ended && !(S.settings && S.settings.regOpen === false); }
 function renderClaim() {
   document.body.classList.remove('watch');
   const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
   const taken = new Set(S.claimed || []);
   const btn = p => taken.has(p.id)
     ? `<button type="button" class="claimbtn taken" data-claim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span><span class="pill">Taken</span></button>`
-    : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}</span></button>`;
+    : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}${p.self ? ' ' + VCHK : ''}</span></button>`;
+  const open = regOpen();
+  const last = LS.get('pz-last-name', '') || '';
+  const reg = !open ? `<p class="small muted" id="regclosed">Not on the list? Ask the organizer to add you.</p>`
+    : (claimMode === 'new'
+      ? `<div class="card regcard" id="regcard"><h2 style="margin-top:0">I'm new</h2><p class="small muted">Add your name to this session. The organizer can schedule you in the next round.</p>
+        <label for="regname"><b>Your name</b></label><input id="regname" data-keep="regname" maxlength="30" autocomplete="nickname" autocapitalize="words" value="${esc(last)}" placeholder="First name and last initial">
+        <div class="row" style="margin-top:8px"><span class="small muted">For mixed pairing (optional)</span><div class="seg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-rg="${g}" aria-pressed="${regG === g}">${l}</button>`).join('')}</div></div>
+        <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
+      : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
   app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">Pick your name to see your games and enter your scores. Each name can be picked on one phone only.</p>
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
+  ${reg}
   <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id)}">Just watching</a></div>
   <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
   app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
+  const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
+  const bk = $('#regback'); if (bk) bk.onclick = () => { claimMode = 'list'; render(); };
+  app.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => { regG = b.dataset.rg; app.querySelectorAll('[data-rg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rg === regG))); });
+  const jb = $('#regjoin'); if (jb) jb.onclick = () => registerName($('#regname').value);
+  const ri = $('#regname'); if (ri) ri.onkeydown = e => { if (e.key === 'Enter') registerName(ri.value); };
+}
+let claimMode = 'list', regG = '', regBusy = false;
+async function registerName(raw) {
+  if (regBusy) return;
+  const name = window.PLEngine.cleanName(raw, window.PLEngine.NAME_MAX.player);
+  if (name.length < 2) { toast('Type your name (at least 2 characters).', 4000); return; }
+  if (S.players.some(p => !p.removed && p.name.toLowerCase() === name.toLowerCase())) { toast('That name is already on the list. Pick it from the list, or add your last initial.', 5000); return; }
+  if (!confirm(`Join as ${name}? This locks the name to this phone.`)) return;
+  regBusy = true;
+  try {
+    const r = await window.PLRemote.rpc('pl_register', { p_id: S.id, p_code: route.pcode, p_name: name, p_g: regG || null });
+    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+    claimMode = 'list'; regG = '';
+    toast(`You're in as ${r.name}`);
+    await load();
+  } catch (e) { toast((e && e.message) || 'Could not add your name.', 5000); load(); }
+  finally { regBusy = false; }
+}
+async function switchName() {
+  if (!confirm(`Not ${P(me()).name}? This frees that name so you can pick yours.`)) return;
+  const tok = LS.get('pz-ptok-' + route.id, null);
+  try { await window.PLRemote.rpc('pl_release_own_claim', { p_id: route.id, p_code: route.pcode, p_token: tok }); } catch (e) { }
+  dropClaim(); claimMode = 'list'; await load();
 }
 
 // The organizer's devices derive the player code from the organizer key (HMAC-SHA256, 128 bits, base64url), so any device
@@ -2190,7 +2248,16 @@ function setState(j) {
   S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : '');
   if (REMOTE && route.view === 'player' && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   pinScroll = true; render(); pinScroll = false;
-  if (REMOTE) { maybeAutoAdvance(); ensurePlayerCode(); }
+  if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
+}
+// Self-registered players: the organizer's open device folds them into the upcoming round (same as adding them by hand).
+let absorbBusy = false, undoing = false, absorbHoldV = null;
+function maybeAbsorbRegistrations() {
+  if (!route || route.view !== 'admin' || !S || S.ended || !S.regPending || absorbBusy) return;
+  // An undo can bring back a not-yet-scheduled sign-up; don't re-apply it right away, or the organizer could never undo past it.
+  if (undoing) { absorbHoldV = S.version; return; }
+  if (S.version === absorbHoldV) return;
+  absorbBusy = true; act({ type: 'absorbRegistrations' }, true).catch(() => { }).finally(() => { absorbBusy = false; });
 }
 // Players' scores are saved by the database; the organizer's open device starts the next round when auto-advance is on.
 function maybeAutoAdvance() {
@@ -2220,6 +2287,17 @@ function stopLive() { if (es) es.close(); es = null; clearInterval(pollT); if (u
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && route && route.id) load(); });
 setInterval(tickTimers, 1000);
 
+// After an undo, a self-registered name can disappear from the list while its phone claim stays; free those claims.
+async function releaseOrphanClaims() {
+  if (!REMOTE || !KEY || !S || !route || !route.id) return;
+  let g; try { g = await window.PLRemote.rpc('pl_get_session', { p_id: route.id }); } catch (e) { return; }
+  if (!g || !g.state || !Array.isArray(g.claimed)) return;
+  const live = new Set((g.state.players || []).filter(p => !p.removed).map(p => p.id));
+  const gone = g.claimed.filter(id => !live.has(id));
+  if (!gone.length) return;
+  for (const pid of gone) { try { await window.PLRemote.rpc('pl_release_claim', { p_id: route.id, p_key: KEY, p_player_id: pid }); } catch (e) { } }
+  load();
+}
 async function act(a, quiet) {
   if (a && a.type === 'score' && !a.me && route && route.id) { const who = me(); if (who) a.me = who; }
   if (REMOTE && a && a.type === 'score' && route && route.id) { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
@@ -2230,6 +2308,13 @@ async function act(a, quiet) {
 // ---------- helpers
 const P = id => (S.players.find(p => p.id === id) || { name: '?' });
 const nm = id => esc(P(id).name);
+// ✓ next to a name = claimed on a phone, or self-registered from the player link (live version only).
+const verified = id => !!(REMOTE && S && ((S.claimed || []).includes(id) || P(id).self));
+const VCHK = '<span class="vchk" role="img" aria-label="Claimed or self-registered" title="Claimed on a phone or self-registered">✓</span>';
+const vchk = id => verified(id) ? ' ' + VCHK : '';
+const nmv = id => nm(id) + vchk(id);
+const anyVerified = () => !!(REMOTE && S && S.players.some(p => !p.removed && verified(p.id)));
+const VLEGEND = '<p class="small muted vlegend" id="vlegend"><span class="vchk" aria-hidden="true">✓</span> Claimed on a phone or self-registered.</p>';
 const cur = () => S.rounds.find(r => r.status === 'playing');
 const upc = () => S.rounds.find(r => r.status === 'upcoming');
 const lastMedal = () => [...S.rounds].reverse().find(r => r.type === 'medal');
@@ -2247,7 +2332,7 @@ function fmtSeg(u) {
   return `<div class="seg fmtseg" role="group" aria-label="Next round type">${['rotate', 'ladder', 'swiss'].map(k => `<button data-fmt="${k}" aria-pressed="${S.nextMode === 'regular' && f === k && !med}">${k === 'rotate' ? 'Rotate' : k === 'ladder' ? 'Ladder' : 'By record'}</button>`).join('')}<button data-mode="bonus" aria-pressed="${S.nextMode === 'bonus' && !med}">Bonus</button></div>`;
 }
 function matchOf(r, id) { return r && r.matches.find(m => [...m.t1, ...m.t2].includes(id)); }
-function sideText(ids) { return ids.map(nm).join(' &amp; '); }
+function sideText(ids) { return ids.map(nmv).join(' &amp; '); }
 
 // Why a match's score can or cannot be changed in this view. The organizer view and one-device mode can always edit; players
 // can only touch a match they are in (their "I am" pick), in the current round, while the session is open.
@@ -2390,11 +2475,11 @@ function standingsTable(limit) {
   if (limit) use = pg ? cols.filter(c => ['W', 'L', 'Win %', 'PD/G', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF/G')) : cols.filter(c => ['W', 'L', 'PD', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF'));
   const th = c => `<th${c[2] && rk(c[2]) ? rk(c[2]) : ''}${c[0] === 'GP' ? ' title="Games played"' : ''}>${c[0]}</th>`;
   const td = (c, s) => { const v = c[1](s); const med = typeof v === 'string' && v.indexOf('class="medal') >= 0; return `<td${c[2] && rk(c[2]) ? rk(c[2]) : ''}${med ? ' class="hasmedal"' : ''}>${v}</td>`.replace(/<td class="rk" class="hasmedal">/, '<td class="rk hasmedal">'); };
-  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
+  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
   const hasMedals = rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
   const teams = S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>${pg ? 'PD/G' : 'PD'}</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${pg ? sf1(t.pdg || 0) : t.pd}</td></tr>`).join('')}</tbody></table></div>` : '';
   const legend = hasMedals ? `<p class="small muted medalkey" id="medalkey">🥇🥈🥉 Top 3 in each column, ranked on its own${pg ? ' (per game)' : ''}; ties share a medal, and a tie for gold means the next player gets bronze.</p>` : '';
-  return `<div class="tablewrap"><table class="standtbl${pg ? ' pgmode' : ''}"><thead><tr><th>#</th><th>Player</th>${use.map(th).join('')}${limit ? '' : '<th>Sat</th>'}</tr></thead><tbody>${body}</tbody></table></div>${teams}${legend}<p class="small muted" id="rankedby">${(pg ? RANK_LABEL_PG : RANK_LABEL)[by]} ${pg ? 'GP is games played; per-game values use scored games (a best-of series counts each game it played).' : ''} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
+  return `<div class="tablewrap"><table class="standtbl${pg ? ' pgmode' : ''}"><thead><tr><th>#</th><th>Player</th>${use.map(th).join('')}${limit ? '' : '<th>Sat</th>'}</tr></thead><tbody>${body}</tbody></table></div>${teams}${legend}${anyVerified() ? VLEGEND : ''}<p class="small muted" id="rankedby">${(pg ? RANK_LABEL_PG : RANK_LABEL)[by]} ${pg ? 'GP is games played; per-game values use scored games (a best-of series counts each game it played).' : ''} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
 }
 function podiumHTML() {
   const r = lastMedal(); if (!r || r.status === 'upcoming') return '';
@@ -2425,7 +2510,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender
 
 // ---------- PLAYER VIEW
 function meCard(ps, myId) {
-  if (REMOTE) return myId ? `<div class="card row playingas" id="playingas"><span class="grow">Playing as <b>${nm(myId)}</b></span><span class="small muted">Wrong name? Ask the organizer to release it.</span></div>` : '';
+  if (REMOTE) return myId ? `<div class="card row playingas" id="playingas"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>` : '';
   return `<div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
 }
 function renderPlayer() {
@@ -2440,6 +2525,7 @@ function renderPlayer() {
     <h2>Final standings</h2><div class="card">${standingsTable()}</div>
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
     const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
+    const swb = $('#switchme'); if (swb) swb.onclick = switchName;
     const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
     return;
@@ -2465,6 +2551,7 @@ function renderPlayer() {
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
   <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
   const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
+    const swb = $('#switchme'); if (swb) swb.onclick = switchName;
   $('#sharebtn').onclick = sharePlayer;
 }
 async function sharePlayer() { const u = playerLink(); if (!u) { toast('The player link is not ready yet. Try again in a moment.'); return; } if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
@@ -2693,12 +2780,14 @@ function adminPlayers() {
   const gps = ps.map(p => (st.get(p.id) || {}).gp || 0), sits = ps.map(p => (st.get(p.id) || {}).sits || 0);
   const teamOf = id => S.teams.find(t => t.p1 === id || t.p2 === id);
   const cnt = g => ps.filter(p => p.active && p.g === g).length;
-  let h = `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
+  const regCard = !REMOTE ? '' : `<div class="card" id="regsetting"><div class="row"><h2 class="grow" style="margin:0">Registration</h2><div class="seg" role="group" aria-label="Self-registration">${[[true, 'Open'], [false, 'Closed']].map(([v, l]) => `<button type="button" data-regopen="${v}" aria-pressed="${(S.settings.regOpen !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.regOpen !== false ? 'Open: people with the player link can tap “I’m new” to add their own name. They join the player pool for the next round.' : 'Closed: nobody can add a new name from the player link. People can still pick unclaimed names on the list.'} <span class="vchk" aria-hidden="true">✓</span> = claimed on a phone or self-registered.</p></div>`;
+  let h = regCard + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
   const claimed = new Set(REMOTE ? (S.claimed || []) : []);
   const nClaimed = ps.filter(p => claimed.has(p.id)).length;
   h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span>${REMOTE ? `<span class="pill" id="claimcount">📱 ${nClaimed}/${ps.length} claimed</span>` : ''}</div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>
   <p class="small muted">Tap <b>In/Out</b> for late arrivals and no-shows (the next round updates automatically). If someone leaves for the rest of the session, use <b>Leave</b> — optionally with a replacement who takes their remaining games. That is different from <b>Sub / swap</b> on the Board, which is a one-game fill-in. Games/Sat columns help you spot fairness gaps${playedRounds ? ` (${playedRounds} rounds so far)` : ''}.${REMOTE ? ' <b>Claimed</b> means a phone picked that name on the player link; <b>Release</b> frees the name if someone picked the wrong one or changed phones.' : ''}</p><div class="plist">`;
   const maxG = Math.max(0, ...gps), minG = Math.min(...gps.length ? gps : [0]);
+  const played = new Set(ps.filter(p => window.PLEngine.hasPlayed(S, p.id)).map(p => p.id));
   for (const p of ps.sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name))) {
     const s = st.get(p.id) || { gp: 0, sits: 0 }, t = teamOf(p.id);
     const low = p.active && maxG - s.gp >= 2;
@@ -2711,7 +2800,7 @@ function adminPlayers() {
     const claimTag = !REMOTE ? '' : claimed.has(p.id)
       ? `<span class="pill claimed" data-claimstate="${p.id}">📱 Claimed</span><button class="btn sec sm" data-release="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`
       : `<span class="pill unclaimed" data-claimstate="${p.id}">Unclaimed</span>`;
-    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${teamIcon}</div>${leftTag}${claimTag}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span><button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button></div></div>`;
+    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
@@ -2875,7 +2964,13 @@ function bindAdmin() {
   app.querySelectorAll('[data-in]').forEach(b => b.onclick = () => act({ type: 'updatePlayer', pid: b.dataset.in, active: b.getAttribute('aria-pressed') !== 'true' }, true));
   app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => act({ type: 'updatePlayer', pid: b.dataset.pid, g: b.dataset.g }, true));
   app.querySelectorAll('[data-pname]').forEach(i => i.onchange = () => act({ type: 'updatePlayer', pid: i.dataset.pname, name: i.value }, true));
-  app.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (confirm(`Remove ${P(b.dataset.rm).name}? If they already played and are leaving early, use Leave instead.`)) act({ type: 'removePlayer', pid: b.dataset.rm }); });
+  app.querySelectorAll('[data-rm]:not([disabled])').forEach(b => b.onclick = async () => {
+    const pid = b.dataset.rm; if (!confirm(`Remove ${P(pid).name}? If they already played and are leaving early, use Leave instead.`)) return;
+    const wasClaimed = REMOTE && (S.claimed || []).includes(pid);
+    try { await act({ type: 'removePlayer', pid }); } catch (e) { return; }
+    if (wasClaimed) { try { await window.PLRemote.rpc('pl_release_claim', { p_id: S.id, p_key: KEY, p_player_id: pid }); } catch (e) { } load(); }
+  });
+  app.querySelectorAll('[data-regopen]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { regOpen: b.dataset.regopen === 'true' } }));
   app.querySelectorAll('[data-leave]').forEach(b => b.onclick = () => openLeave(b.dataset.leave));
   app.querySelectorAll('[data-teaminfo]').forEach(b => b.onclick = () => toast(b.getAttribute('aria-label') || 'Fixed team'));
   app.querySelectorAll('[data-unteam]').forEach(b => b.onclick = () => act({ type: 'unsetTeam', teamId: b.dataset.unteam }));
@@ -2913,7 +3008,7 @@ async function adminAct(k) {
       case 'endSession': if (confirm('End this session? Unplayed rounds (including any with no scores) will be removed. Standings will use the completed rounds. You can still change how players are ranked, or reopen later.')) { await act({ type: 'endSession' }); tab = 'board'; LS.set('pz-tab', tab); window.scrollTo(0, 0); } break;
       case 'reopen': await act({ type: 'reopen' }); toast('Session reopened'); break;
       case 'csvLocal': { const b = new Blob([REMOTE ? window.PLEngine.csv(S) : window.PLLocal.csv()], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'pickleball-zero-results.csv'; document.body.appendChild(a); a.click(); a.remove(); break; }
-      case 'undo': await act({ type: 'undo' }); toast('Undone'); break;
+      case 'undo': undoing = true; try { await act({ type: 'undo' }); } finally { undoing = false; } toast('Undone'); await releaseOrphanClaims(); break;
       case 'reset': { const t = prompt('This clears every round and score but keeps players and courts. Type RESET to confirm.'); if (t === 'RESET') await act({ type: 'reset', confirm: 'RESET' }); break; }
       case 'delete': openDeleteDialog({ id: S.id, key: KEY, name: S.name, state: S }); break;
       case 'newCopy': { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: $('#newname').value || 'Pickleball Zero', copyFrom: S.id, copyKey: KEY }) }); if (LOCAL) { location.hash = '#/admin'; location.reload(); break; } rememberSession(j.id, j.key, $('#newname').value || 'Pickleball Zero'); go(sl(j.id, 'admin', j.key)); break; }
@@ -3140,7 +3235,7 @@ function renderHome() {
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list and settings in your browser on this device only, and you can remove them anytime.</p></div>
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list, settings, and the player name you use in your browser on this device only, and you can remove them anytime.</p></div>
   ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
   bindMineList();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());

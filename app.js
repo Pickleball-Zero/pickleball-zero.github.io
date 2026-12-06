@@ -344,6 +344,11 @@ function tickTimers() {
 }
 const RANK_LABEL = { wins: 'Ranked by win %, then wins, point differential (PD), points for.', points: 'Ranked by total points scored (PF), then point differential (PD), win %, wins.', diff: 'Ranked by point differential (PD), then points for (PF), win %, wins.' };
 const rankBy = () => (S.settings && S.settings.rankBy) || 'wins';
+function rankByPicker(id) {
+  const sel = id || 'rankbysel';
+  const opts = [['wins', 'Wins (win %)'], ['points', 'Total points scored'], ['diff', 'Point differential']];
+  return `<div class="row rankpick"><label><b>Rank by</b> <select id="${sel}" aria-label="Rank by">${opts.map(([k, l]) => `<option value="${k}" ${rankBy() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`;
+}
 function standingsTable(limit) {
   const rows = S.standings.filter(s => s.gp > 0 || s.active);
   if (!rows.length) return '<p class="muted">No games yet.</p>';
@@ -577,17 +582,17 @@ function checklist() {
   return items;
 }
 function endSessionCard() {
-  return `<div class="card row" style="border-width:2px;border-color:var(--brand)"><span class="grow"><b>Done playing?</b> End the session to drop any unplayed rounds (including a generated next round with no scores) and freeze the standings. You can reopen it later.</span><button class="btn" data-act="endSession">End session</button></div>`;
+  return `<div class="card row" style="border-width:2px;border-color:var(--brand)"><span class="grow"><b>Done playing?</b> End the session to drop any unplayed rounds (including a generated next round with no scores). Standings use the completed rounds; you can still change how players are ranked. You can reopen it later.</span><button class="btn" data-act="endSession">End session</button></div>`;
 }
 function endedBanner(opts) {
   const when = S.endedAt ? ' · ' + new Date(S.endedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const reopen = opts && opts.reopen ? `<div class="row"><button class="btn sec" data-act="reopen">Reopen session</button></div>` : '';
-  return `<div class="card"><h1 style="margin-top:0">Final results</h1><p>This session has ended${when}. Standings are from the completed rounds only. Unplayed rounds were removed.</p>${reopen}</div>`;
+  return `<div class="card"><h1 style="margin-top:0">Final results</h1><p>This session has ended${when}. Standings are from the completed rounds only. Unplayed rounds were removed. You can still change how players are ranked.</p>${reopen}</div>`;
 }
 function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
-    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${standingsTable()}</div>`
+    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}</div>`
       + (done.length ? `<h2>Rounds</h2>${done.map(r => `<details class="card" open><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: true, admin: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}` : '');
   }
   const c = cur(), u = upc();
@@ -621,7 +626,8 @@ function adminBoard() {
     else if (S.lastNote) h += `<div class="warnbox">${esc(S.lastNote)}</div>`;
   }
   h += podiumHTML();
-  h += `<h2>Standings</h2><div class="card">${standingsTable()}</div>`;
+  const started = !!(c || S.rounds.some(r => r.status === 'done'));
+  h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}</div>`;
   const done = S.rounds.filter(r => r.status === 'done').reverse();
   if (done.length) h += `<h2>Earlier rounds</h2>${done.map(r => `<details class="card"><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: true, admin: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}`;
   return h;
@@ -689,7 +695,7 @@ function adminSettings() {
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const ck = (id, v, l) => `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${l}</label>`;
   return `<div class="card"><h2 style="margin-top:0">Session</h2><div class="row"><input id="sname" data-keep="sname" value="${esc(S.name)}" aria-label="Session name" class="grow"><button class="btn sm" data-act="rename">Rename</button></div></div>
-  <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. You can change it any time.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
+  <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
   <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']], fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
   <div class="card"><h2 style="margin-top:0">Games</h2><div class="row"><label>Game to ${sel('gameTo', [[11, '11'], [15, '15'], [21, '21'], [7, '7'], [9, '9']], s.gameTo)}</label><label>Win by ${sel('winBy', [[2, '2'], [1, '1']], s.winBy)}</label><label>Time cap ${sel('timeCapMin', [[0, 'none'], [10, '10 min'], [12, '12 min'], [15, '15 min'], [18, '18 min'], [20, '20 min'], [25, '25 min']], s.timeCapMin)}</label></div>
   <div class="row" style="margin-top:8px"><label>Match length ${sel('bestOf', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOf || 1)}</label><label>Medal / finale games ${sel('bestOfMedal', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOfMedal || 1)}</label></div><p class="small muted">A series ends when one side wins 2 games (best of 3) or 3 games (best of 5). Standings count match wins; every game's points count toward points and point differential. Changing this only affects rounds that haven’t started; you can also set the length per court on the Board.</p>
@@ -719,8 +725,8 @@ function adminShare() {
 }
 function adminData() {
   const endBit = S.ended
-    ? `<div class="card"><h2 style="margin-top:0">Session ended</h2><p class="small muted">Standings are frozen. Export still works. Reopen to make changes or add rounds.</p><button class="btn sec" data-act="reopen">Reopen session</button></div>`
-    : (S.rounds.some(r => r.matches.some(m => m.status === 'final')) ? `<div class="card"><h2 style="margin-top:0">End session</h2><p class="small muted">Drops unplayed rounds (including a generated next round with no scores) and freezes the standings. You can reopen later.</p><button class="btn" data-act="endSession">End session</button></div>` : '');
+    ? `<div class="card"><h2 style="margin-top:0">Session ended</h2><p class="small muted">Standings are from the completed rounds. You can still change how they're ranked. Export still works. Reopen to add rounds or change the roster.</p><button class="btn sec" data-act="reopen">Reopen session</button></div>`
+    : (S.rounds.some(r => r.matches.some(m => m.status === 'final')) ? `<div class="card"><h2 style="margin-top:0">End session</h2><p class="small muted">Drops unplayed rounds (including a generated next round with no scores). Standings use the completed rounds; you can still change how players are ranked. You can reopen later.</p><button class="btn" data-act="endSession">End session</button></div>` : '');
   return endBit + `<div class="card"><h2 style="margin-top:0">Export & print</h2><div class="row">${LOCAL || REMOTE ? '<button class="btn" data-act="csvLocal">⬇ CSV of all results</button>' : `<a class="btn" href="/api/s/${S.id}/export.csv">⬇ CSV of all results</a>`}<label class="btn sec" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"><a class="btn sec" href="${vlink('print')}" ${LOCAL ? '' : 'target="_blank" rel="noopener"'}>🖨 Printable schedule</a></div><p class="small muted">Import creates a <b>new</b> session from a CSV exported here (current or earlier exports) and leaves this one as is.</p></div>
   <div class="card"><h2 style="margin-top:0">Undo</h2><p class="small muted">Rolls back the last change (including a score a player just entered).</p><button class="btn sec" data-act="undo">↶ Undo last change</button></div>
   <div class="card"><h2 style="margin-top:0">Recent activity</h2>${(S.log || []).slice(-15).reverse().map(l => `<div class="small">${new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — ${esc(l.msg)}</div>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>
@@ -811,7 +817,9 @@ function bindAdmin() {
   app.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { format: b.dataset.fmt }, pickNext: true }));
   app.querySelectorAll('[data-mbo]').forEach(sel => sel.onchange = () => act({ type: 'setMatchBestOf', matchId: sel.dataset.mbo, bestOf: +sel.value }));
   const bos = $('#bestofsel'); if (bos) bos.onchange = () => act({ type: 'settings', settings: { bestOf: +bos.value } });
-  const rbs = $('#rankbysel'); if (rbs) rbs.onchange = () => act({ type: 'settings', settings: { rankBy: rbs.value } });
+  const setRank = el => { if (el) el.onchange = () => act({ type: 'settings', settings: { rankBy: el.value } }); };
+  setRank($('#rankbysel')); setRank($('#rankBy'));
+  const mc = $('#medalCounts'); if (mc) mc.onchange = () => act({ type: 'settings', settings: { medalCounts: mc.checked } });
   const setOrder = ord => act({ type: 'settings', settings: { courtOrder: ord } });
   app.querySelectorAll('[data-cup],[data-cdown]').forEach(b => b.onclick = () => { const ord = window.PLEngine.orderedCourts(S); const c = +(b.dataset.cup || b.dataset.cdown), i = ord.indexOf(c), j = b.dataset.cup ? i - 1 : i + 1; if (i < 0 || j < 0 || j >= ord.length) return; [ord[i], ord[j]] = [ord[j], ord[i]]; setOrder(ord); });
   app.querySelectorAll('[data-corder]').forEach(b => b.onclick = () => setOrder(S.courts.slice().sort((x, y) => b.dataset.corder === 'asc' ? x - y : y - x)));
@@ -853,7 +861,7 @@ async function adminAct(k) {
       case 'equalGames': await act({ type: 'settings', settings: { winBy: 1, timeCapMin: 0 } }); toast('Games are now win by 1 with no time cap'); break;
       case 'rename': await act({ type: 'rename', name: $('#sname').value }); break;
       case 'saveSettings': await act({ type: 'settings', settings: { gameTo: +$('#gameTo').value, winBy: +$('#winBy').value, timeCapMin: +$('#timeCapMin').value, autoAdvance: $('#autoAdvance').checked, allowPlayerScores: $('#allowPlayerScores').checked, preferMixed: $('#preferMixed').checked, medalCounts: $('#medalCounts').checked, smallCourt: $('#smallCourt').value, format: $('#format').value, rankBy: $('#rankBy').value, bestOf: +$('#bestOf').value, bestOfMedal: +$('#bestOfMedal').value } }); break;
-      case 'endSession': if (confirm('End this session? Unplayed rounds (including any with no scores) will be removed. Standings from the completed rounds will be frozen. You can reopen it later.')) { await act({ type: 'endSession' }); tab = 'board'; LS.set('pz-tab', tab); window.scrollTo(0, 0); } break;
+      case 'endSession': if (confirm('End this session? Unplayed rounds (including any with no scores) will be removed. Standings will use the completed rounds. You can still change how players are ranked, or reopen later.')) { await act({ type: 'endSession' }); tab = 'board'; LS.set('pz-tab', tab); window.scrollTo(0, 0); } break;
       case 'reopen': await act({ type: 'reopen' }); toast('Session reopened'); break;
       case 'csvLocal': { const b = new Blob([REMOTE ? window.PLEngine.csv(S) : window.PLLocal.csv()], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'pickleball-zero-results.csv'; document.body.appendChild(a); a.click(); a.remove(); break; }
       case 'undo': await act({ type: 'undo' }); toast('Undone'); break;

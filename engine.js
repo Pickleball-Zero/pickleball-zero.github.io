@@ -379,7 +379,8 @@ const ADMIN = new Set(['revertScore', 'addPlayers', 'updatePlayer', 'removePlaye
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
-  if (s.ended && t !== 'reopen' && t !== 'deleteSession' && t !== 'undo' && t !== 'endSession' && !(isAdmin && SCORE_EDIT.has(t))) {
+  // Organizer can still change ranking (and other settings) after the session ends; standings recompute. Roster, courts and new rounds stay locked.
+  if (s.ended && t !== 'reopen' && t !== 'deleteSession' && t !== 'undo' && t !== 'endSession' && t !== 'settings' && !(isAdmin && SCORE_EDIT.has(t))) {
     throw new Error('This session has ended. Reopen it to make changes.');
   }
   const str = v => cleanName(v, NAME_MAX.player);

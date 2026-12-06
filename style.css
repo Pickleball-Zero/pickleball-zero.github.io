@@ -41,6 +41,7 @@ label.chk{display:flex;align-items:center;gap:10px;min-height:44px}label.chk inp
 .mycard .big{font-size:26px;font-weight:900}.mycard .btn{background:#fff;color:#0b5d3b;border-color:#fff}
 table{border-collapse:collapse;width:100%;font-size:16px}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right}th:nth-child(2),td:nth-child(2){text-align:left}th{font-size:13px;color:var(--muted);text-transform:uppercase}
 .tablewrap{overflow-x:auto}
+.rankpick{margin:0 0 10px}
 .plist .pl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .plist .pl.out{opacity:.55}
 .plist .pl-name{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}

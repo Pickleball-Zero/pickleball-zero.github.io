@@ -781,7 +781,7 @@ function adminShare() {
     return `<div class="sharebox ${kind}"${u ? '' : ' id="plpending"'}><h3 class="sharebox-h">${title}</h3>${note ? `<p class="sharebox-note">${esc(note)}</p>` : ''}${body}</div>`;
   };
   return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>
-  <div class="shareqrs sharegrid">${shareBox('players', 'Players', 'For players in this session', pl, 'sharebtn', 'Share player link…')}${shareBox('spectators', 'Spectators', '', sp, 'sharespectator', 'Share spectator link…')}</div>
+  <div class="shareqrs sharegrid">${shareBox('players', 'Players', 'For players in this session', pl, 'sharebtn', 'Share player link…')}${shareBox('spectators', 'Spectators', 'For anyone following along', sp, 'sharespectator', 'Share spectator link…')}</div>
   <div class="row"><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div>
   <p class="small muted">Each player picks their name once on their phone; only that phone can then enter their scores. If the player link got out to the wrong people, make a new one: the old link and QR stop working, and players who already picked a name keep it once they open the new link.</p><div class="row"><button class="btn sec sm" id="regenpc">New player link…</button></div></div>
   <div class="card">${row('TV / big screen', tv)}</div>

@@ -34,6 +34,8 @@ window.PL_REMOTE = true;
   function view(row, admin) {
     const v = E().publicView(docOf(row), admin);
     v.serverTime = row.serverTime; v.updatedAt = row.updated;
+    // Which player ids have been claimed by a phone (never the tokens), and the player-code version.
+    v.claimed = Array.isArray(row.claimed) ? row.claimed : []; v.pcGen = row.pcGen || 0; v.pcSet = !!row.pcSet;
     return v;
   }
   function cleanDoc(s) {
@@ -87,13 +89,13 @@ window.PL_REMOTE = true;
     }
     const a = body;
     if (a.type === 'score' && Array.isArray(a.games)) {
-      const r = await rpc('pl_submit_series', { p_id: id, p_match_id: a.matchId, p_games: a.games, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_me: a.me || null });
+      const r = await rpc('pl_submit_series', { p_id: id, p_match_id: a.matchId, p_games: a.games, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_code: a.code || null, p_token: a.token || null });
       if (r && r.conflict) throw fail(r.error || 'Someone already entered this score.', 409, { current: r.current });
       return view(await getRow(id), false);
     }
     if (a.type === 'score') {
       const r = await rpc('pl_submit_score', { p_id: id, p_match_id: a.matchId, p_s1: a.s1 == null ? null : a.s1, p_s2: a.s2 == null ? null : a.s2,
-        p_scores: a.scores || null, p_capped: !!a.capped, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_me: a.me || null });
+        p_scores: a.scores || null, p_capped: !!a.capped, p_by: a.by || null, p_base_at: a.baseAt == null ? null : a.baseAt, p_code: a.code || null, p_token: a.token || null });
       if (r && r.conflict) throw fail(r.error || 'Someone already entered this score.', 409, { current: r.current });
       return view(await getRow(id), false);
     }
@@ -108,7 +110,7 @@ window.PL_REMOTE = true;
       const r = await rpc('pl_admin_save', { p_id: id, p_key: KEY, p_expected_version: row.version, p_state: cleanDoc(s) });
       if (r && r.conflict) { await new Promise(res => setTimeout(res, 80 + Math.random() * 200)); continue; }
       s.version = r.version;
-      return Object.assign(E().publicView(s, true), { serverTime: Date.now() });
+      return Object.assign(E().publicView(s, true), { serverTime: Date.now(), claimed: row.claimed || [], pcGen: row.pcGen || 0, pcSet: !!row.pcSet });
     }
     throw fail('Busy: others are saving at the same moment. Try again.', 503);
   }

@@ -197,6 +197,18 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
   body.watch .standings-watch th,body.watch .standings-watch td{padding:10px 12px}
 }
 
+/* player access: "Who are you?" picker, claims */
+.claimlist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.claimbtn { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line, #ccd); background: var(--card, #fff); color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.claimbtn:hover:not(.taken) { border-color: var(--brand); }
+.claimbtn .cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claimbtn.taken { opacity: .5; cursor: not-allowed; font-weight: 400; }
+.claimbtn.taken .pill { font-size: 11px; }
+.pill.claimed { background: var(--ok); color: var(--card); }
+.pill.unclaimed { opacity: .75; }
+.playingas { gap: 6px; }
+.watchnote { color: var(--warn, #b65c00); }
+
 </style>
 </head>
 <body>
@@ -1883,12 +1895,117 @@ function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
   let pathPart = location.pathname, qs = location.search;
   if (REMOTE) { const h = location.hash.replace(/^#/, ''); const i = h.indexOf('?'); pathPart = i >= 0 ? h.slice(0, i) : h; qs = i >= 0 ? h.slice(i) : ''; }
-  const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print|watch))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print|watch))?\/?$/);
+  const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print|watch)|\/p\/([A-Za-z0-9_-]{1,100}))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print|watch))?\/?$/);
   if (!m) return { view: 'home' };
   const id = m[1]; const q = new URLSearchParams(qs);
   let view = m[2] || 'player';
   if (q.get('key')) { LS.set('pz-key-' + id, q.get('key')); }
-  return { view, id, key: view === 'admin' || view === 'print' ? (q.get('key') || LS.get('pz-key-' + id, null)) : null };
+  const pcode = REMOTE && view === 'player' ? (m[3] || LS.get('pz-pcode-' + id, null)) : null;
+  return { view, id, pcode, key: view === 'admin' || view === 'print' ? (q.get('key') || LS.get('pz-key-' + id, null)) : null };
+}
+const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { } };
+
+// ---------- PLAYER ACCESS (live mode only). A player link carries the session's secret player code (#/s/<id>/p/<code>).
+// Without a valid code the page opens as the spectator view. With it, each phone claims one name and gets a claim token
+// from the server; scores are only accepted with the code + that token. One-device (offline) mode has no codes: it is a
+// single device acting as organizer, so there is nobody to keep out.
+const NO_CODE_NOTE = 'Ask the organizer for the player link to enter scores.';
+async function resolvePlayerAccess() {
+  const id = route.id, code = route.pcode;
+  if (!code) { route.view = 'watch'; route.note = NO_CODE_NOTE; return; }
+  let ok = false;
+  try { const r = await window.PLRemote.rpc('pl_check_code', { p_id: id, p_code: code }); ok = !!(r && r.ok); }
+  catch (e) { ok = e.status === 0 && code === LS.get('pz-pcode-' + id, null); }
+  if (!ok) {
+    if (code === LS.get('pz-pcode-' + id, null)) lsDel('pz-pcode-' + id);
+    route.view = 'watch'; route.pcode = null; route.note = NO_CODE_NOTE; return;
+  }
+  LS.set('pz-pcode-' + id, code);
+  const tok = LS.get('pz-ptok-' + id, null);
+  if (!tok) { lsDel('pz-me-' + id); return; }
+  try {
+    const w = await window.PLRemote.rpc('pl_whoami', { p_id: id, p_code: code, p_token: tok });
+    if (w && w.player) LS.set('pz-me-' + id, w.player); else { lsDel('pz-ptok-' + id); lsDel('pz-me-' + id); }
+  } catch (e) { }
+}
+function dropClaim(msg) {
+  if (!route || !route.id) return;
+  lsDel('pz-ptok-' + route.id); lsDel('pz-me-' + route.id);
+  if (msg) toast(msg, 5000);
+}
+async function recheckClaim() {
+  const tok = LS.get('pz-ptok-' + route.id, null);
+  if (!tok || !route.pcode) return;
+  try { const w = await window.PLRemote.rpc('pl_whoami', { p_id: route.id, p_code: route.pcode, p_token: tok }); if (!w || !w.player) { dropClaim('Your name was released. Pick your name again.'); render(); } } catch (e) { }
+}
+async function claimName(pid) {
+  const name = P(pid).name;
+  if (!confirm(`You're playing as ${name}. This locks your name to this phone.`)) return;
+  try {
+    const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: route.pcode, p_player_id: pid });
+    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player);
+    toast(`You're playing as ${r.name}`);
+    render(); load();
+  } catch (e) {
+    toast(e.status === 409 ? 'Just taken, pick another.' : ((e && e.message) || 'Could not pick that name.'), 4500);
+    load();
+  }
+}
+function renderClaim() {
+  document.body.classList.remove('watch');
+  const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
+  const taken = new Set(S.claimed || []);
+  const btn = p => taken.has(p.id)
+    ? `<button type="button" class="claimbtn taken" data-claim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span><span class="pill">Taken</span></button>`
+    : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}</span></button>`;
+  app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">Pick your name to see your games and enter your scores. Each name can be picked on one phone only.</p>
+  <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
+  <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id, 'watch')}">Just watching</a></div>
+  <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
+  app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
+}
+
+// The organizer's devices derive the player code from the organizer key (HMAC-SHA256, 128 bits, base64url), so any device
+// holding the organizer link shows the same player link without the server ever storing the code itself (only its hash).
+let PCODE = null, pcBusy = false;
+async function derivePlayerCode(key, id, gen) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode('pz-player-code:' + id + ':' + gen))).slice(0, 16);
+  return btoa(String.fromCharCode(...sig)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function ensurePlayerCode(force) {
+  if (!REMOTE || !route || route.view !== 'admin' || !KEY || !S || pcBusy) return;
+  if (!window.crypto || !crypto.subtle) return;
+  const id = S.id; let gen = S.pcGen || 0;
+  if (!force && S.pcSet && gen >= 1 && PCODE && PCODE.id === id && PCODE.gen === gen) return;
+  pcBusy = true;
+  try {
+    const needSet = force || !S.pcSet || gen < 1;
+    gen = force ? gen + 1 : Math.max(gen, 1);
+    let code = await derivePlayerCode(KEY, id, gen);
+    if (needSet) {
+      const r = await window.PLRemote.rpc('pl_set_player_code', { p_id: id, p_key: KEY, p_code: code, p_gen: gen });
+      if (r && r.ok === false && r.gen) { gen = r.gen; code = await derivePlayerCode(KEY, id, gen); }
+    }
+    if (!route || route.id !== id) return;
+    PCODE = { id, gen, code }; LS.set('pz-pcode-' + id, code);
+    if (force) toast('New player link ready. The old player link no longer works.', 5000);
+    if (needSet) { pcBusy = false; await load(); } else render();
+  } catch (e) { toast((e && e.message) || 'Could not prepare the player link.', 4500); }
+  finally { pcBusy = false; }
+}
+function playerCodeHere() {
+  if (!REMOTE || !S) return null;
+  if (route.view === 'admin') return PCODE && PCODE.id === S.id ? PCODE.code : null;
+  if (route.view === 'player') return route.pcode || null;
+  return LS.get('pz-pcode-' + S.id, null);
+}
+async function releaseClaim(pid) {
+  if (!confirm(`Release ${P(pid).name}? Their phone stops being able to enter scores, and the name can be picked again.`)) return;
+  try { await window.PLRemote.rpc('pl_release_claim', { p_id: S.id, p_key: KEY, p_player_id: pid }); toast(P(pid).name + ' released'); }
+  catch (e) { toast((e && e.message) || 'Could not release that name.', 4500); }
+  load();
 }
 
 async function api(path, opts = {}) {
@@ -1908,7 +2025,7 @@ async function load() {
     if (!routeStill(id, view)) return 'stale';
     setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : '');
     if (S && (view === 'admin' || view === 'player' || view === 'watch')) {
-      rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : view === 'watch' ? 'spectator' : 'player');
+      rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : view === 'watch' ? 'spectator' : 'player', view === 'player' ? route.pcode : null);
     }
     return 'ok';
   }
@@ -1946,9 +2063,11 @@ let lastLoad = 0, autoBusy = false;
 function setState(j) {
   lastLoad = Date.now();
   if (S && S.id === j.id && j.version < S.version) return;
+  if (S && S.id === j.id && !j.claimed && S.claimed) { j.claimed = S.claimed; j.pcGen = S.pcGen; j.pcSet = S.pcSet; }
   S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : '');
+  if (REMOTE && route.view === 'player' && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   render();
-  if (REMOTE) maybeAutoAdvance();
+  if (REMOTE) { maybeAutoAdvance(); ensurePlayerCode(); }
 }
 // Players' scores are saved by the database; the organizer's open device starts the next round when auto-advance is on.
 function maybeAutoAdvance() {
@@ -1980,8 +2099,9 @@ setInterval(tickTimers, 1000);
 
 async function act(a, quiet) {
   if (a && a.type === 'score' && !a.me && route && route.id) { const who = me(); if (who) a.me = who; }
+  if (REMOTE && a && a.type === 'score' && route && route.id) { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
   try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); setState(j); if (!quiet) toast('Saved'); return j; }
-  catch (e) { if (e.status === 409) throw e; toast(e.message, 4500); throw e; }
+  catch (e) { if (e.status === 409) throw e; toast(e.message, 4500); if (REMOTE && e.status === 403 && route.view === 'player') recheckClaim(); throw e; }
 }
 
 // ---------- helpers
@@ -1990,7 +2110,8 @@ const nm = id => esc(P(id).name);
 const cur = () => S.rounds.find(r => r.status === 'playing');
 const upc = () => S.rounds.find(r => r.status === 'upcoming');
 const lastMedal = () => [...S.rounds].reverse().find(r => r.type === 'medal');
-const me = () => LS.get('pz-me-' + route.id, '');
+// In live mode "me" is the name this phone claimed (needs a claim token); one-device mode keeps the simple "I am" pick.
+const me = () => (REMOTE && !LS.get('pz-ptok-' + route.id, null)) ? '' : LS.get('pz-me-' + route.id, '');
 const FMT_LABEL = { rotate: 'Rotate', ladder: 'Up & down ladder', swiss: 'Match by record' };
 const FMT_HELP = { rotate: 'Rotate = fair sit-outs, mixed partners, fewest repeats.', ladder: 'Up & down ladder = winners move up a court, losers move down, partners split each round. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) share a court. Nobody is eliminated; repeat partners and opponents are avoided. The best records play on the top court.' };
 const fmtNow = () => (S.settings && S.settings.format) || 'rotate';
@@ -2012,7 +2133,7 @@ function editState(r, m, opts) {
   if (opts.admin || LOCAL) return { ok: true };
   if (S.ended) return { ok: false, reason: 'This session has ended. Only the organizer can change scores.' };
   if (r && r.status !== 'playing') return { ok: false, reason: 'Only the organizer can change scores from earlier rounds.' };
-  if (!opts.me) return { ok: false, reason: 'Pick your name under “I am” at the top to score your match. ' + NOT_YOURS };
+  if (!opts.me) return { ok: false, reason: (REMOTE ? 'Pick your name on the player link to score your match. ' : 'Pick your name under “I am” at the top to score your match. ') + NOT_YOURS };
   if (![...m.t1, ...m.t2].includes(opts.me)) return { ok: false, reason: NOT_YOURS };
   return { ok: true };
 }
@@ -2098,7 +2219,7 @@ function podiumHTML() {
   const W = m => m.s1 > m.s2 ? m.t1 : m.t2, L = m => m.s1 > m.s2 ? m.t2 : m.t1;
   return `<div class="card"><h2>🏆 Podium</h2><div class="podium"><div class="s">🥈<br>${sideText(L(g))}</div><div class="g">🥇<br>${sideText(W(g))}</div>${b && b.status === 'final' ? `<div class="b">🥉<br>${sideText(W(b))}</div>` : '<div class="b">🥉<br><span class="small">bronze pending</span></div>'}</div></div>`;
 }
-function playerLink() { return LOCAL ? location.href.split('#')[0] + '#/player' : abs(sl(S.id)); }
+function playerLink() { if (LOCAL) return location.href.split('#')[0] + '#/player'; if (!REMOTE) return abs(sl(S.id)); const c = playerCodeHere(); return c ? abs(sl(S.id, 'p/' + c)) : null; }
 function spectatorLink() { return LOCAL ? location.href.split('#')[0] + '#/watch' : abs(sl(S.id, 'watch')); }
 function qrImg(u, size = 200) { if (LOCAL) return ''; if (REMOTE) return `<div class="qr" style="width:${size}px;height:${size}px" role="img" aria-label="QR code for ${esc(u)}">${window.PLRemote.qrSvg(u)}</div>`; return `<div class="qr"><img src="/qr.svg?t=${encodeURIComponent(u)}" alt="QR code for ${esc(u)}" style="width:${size}px;height:${size}px"></div>`; }
 
@@ -2110,24 +2231,29 @@ function render() {
   if (!S) return;
   if (app.contains(document.activeElement) && document.activeElement.matches('input:not([data-keep]),select') && route.view === 'admin' && tab === 'players') { pendingRender = true; return; }
   const snap = snapshotInputs();
-  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else renderPlayer();
+  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && !S.ended) renderClaim(); else renderPlayer();
   restoreInputs(snap); tickTimers();
 }
 let pendingRender = false;
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; render(); } }, 50));
 
 // ---------- PLAYER VIEW
+function meCard(ps, myId) {
+  if (REMOTE) return myId ? `<div class="card row playingas" id="playingas"><span class="grow">Playing as <b>${nm(myId)}</b></span><span class="small muted">Wrong name? Ask the organizer to release it.</span></div>` : '';
+  return `<div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
+}
 function renderPlayer() {
+  document.body.classList.remove('watch');
   if (S.ended) {
     const myId = me();
     const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
     app.innerHTML = `
-    <div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+    ${meCard(ps, myId)}
     ${endedBanner()}
     ${podiumHTML()}
     <h2>Final standings</h2><div class="card">${standingsTable()}</div>
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
-    $('#mesel').onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
+    const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
     return;
@@ -2145,23 +2271,23 @@ function renderPlayer() {
     if (!P(myId).active) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
   }
   app.innerHTML = `
-  <div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+  ${meCard(ps, myId)}
   ${mine}
   ${podiumHTML()}
   ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores, player: true })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { me: myId })).join('')}</div>${sittingBox(u, 'Sitting next')}<p class="small muted">Up next can still change if people check in or out.</p>`) : ''}
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
-  <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${qrImg(playerLink(), 170)}</div></div>`;
-  $('#mesel').onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
+  <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
+  const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
   $('#sharebtn').onclick = sharePlayer;
 }
-async function sharePlayer() { const u = playerLink(); if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
+async function sharePlayer() { const u = playerLink(); if (!u) { toast('The player link is not ready yet. Try again in a moment.'); return; } if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
 async function shareSpectator() { const u = spectatorLink(); if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Follow along on Pickleball Zero — scores and standings (spectator view)', url: u }); return; } catch (e) { } } copy(u); }
 function copy(t, org) { const msg = org ? 'Organizer link copied. Anyone with it can change or delete this session. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Organizer link (keep private):' : 'Copy this link:', t); }); }
 
 // ---------- SPECTATOR VIEW (read-only in the UI: courts, scores, standings, history; no scoring or "I am")
 function watchBanner() {
-  return `<div class="card watchban" role="status"><b>Spectator view — follow along</b><p class="small muted" style="margin:4px 0 0">Courts, scores and standings update live. You can’t enter or change scores from this page.</p></div>`;
+  return `<div class="card watchban" role="status"><b>Spectator view — follow along</b><p class="small muted" style="margin:4px 0 0">Courts, scores and standings update live. You can’t enter or change scores from this page.</p>${route && route.note ? `<p class="small watchnote" id="watchnote" style="margin:6px 0 0"><b>${esc(route.note)}</b></p>` : ''}</div>`;
 }
 function watchRounds(done) {
   if (!done.length) return '';
@@ -2376,8 +2502,10 @@ function adminPlayers() {
   const teamOf = id => S.teams.find(t => t.p1 === id || t.p2 === id);
   const cnt = g => ps.filter(p => p.active && p.g === g).length;
   let h = `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
-  h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span></div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>
-  <p class="small muted">Tap <b>In/Out</b> for late arrivals and no-shows (the next round updates automatically). If someone leaves for the rest of the session, use <b>Leave</b> — optionally with a replacement who takes their remaining games. That is different from <b>Sub / swap</b> on the Board, which is a one-game fill-in. Games/Sat columns help you spot fairness gaps${playedRounds ? ` (${playedRounds} rounds so far)` : ''}.</p><div class="plist">`;
+  const claimed = new Set(REMOTE ? (S.claimed || []) : []);
+  const nClaimed = ps.filter(p => claimed.has(p.id)).length;
+  h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span>${REMOTE ? `<span class="pill" id="claimcount">📱 ${nClaimed}/${ps.length} claimed</span>` : ''}</div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>
+  <p class="small muted">Tap <b>In/Out</b> for late arrivals and no-shows (the next round updates automatically). If someone leaves for the rest of the session, use <b>Leave</b> — optionally with a replacement who takes their remaining games. That is different from <b>Sub / swap</b> on the Board, which is a one-game fill-in. Games/Sat columns help you spot fairness gaps${playedRounds ? ` (${playedRounds} rounds so far)` : ''}.${REMOTE ? ' <b>Claimed</b> means a phone picked that name on the player link; <b>Release</b> frees the name if someone picked the wrong one or changed phones.' : ''}</p><div class="plist">`;
   const maxG = Math.max(0, ...gps), minG = Math.min(...gps.length ? gps : [0]);
   for (const p of ps.sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name))) {
     const s = st.get(p.id) || { gp: 0, sits: 0 }, t = teamOf(p.id);
@@ -2388,7 +2516,10 @@ function adminPlayers() {
     const teamLabel = partner ? ('Fixed team with ' + partnerName) : '';
     const teamIcon = partner ? `<button type="button" class="pl-team" data-teaminfo="${p.id}" title="${esc(teamLabel)}" aria-label="${esc(teamLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 0 0 7.55.54l1.91-1.91a5 5 0 0 0-7.07-7.07L11 5.66M14 11a5 5 0 0 0-7.55-.54L4.54 12.4a5 5 0 0 0 7.07 7.07L13 18.34"/></svg></button>` : '';
     const leaveBtn = S.ended ? '' : `<button class="btn sec sm" data-leave="${p.id}">Leave</button>`;
-    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${teamIcon}</div>${leftTag}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span><button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button></div></div>`;
+    const claimTag = !REMOTE ? '' : claimed.has(p.id)
+      ? `<span class="pill claimed" data-claimstate="${p.id}">📱 Claimed</span><button class="btn sec sm" data-release="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`
+      : `<span class="pill unclaimed" data-claimstate="${p.id}">Unclaimed</span>`;
+    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${teamIcon}</div>${leftTag}${claimTag}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span><button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button></div></div>`;
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
@@ -2434,8 +2565,10 @@ function adminSettings() {
 function adminShare() {
   if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show the <b>TV</b> view on a screen, the <b>Spectator</b> view for a read-only phone or tablet, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/watch">Spectator view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV or Spectator view in a second browser tab or on a tablet; it updates as you score.</p></div>`;
   const pl = playerLink(), sp = spectatorLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
-  const row = (l, u, org) => `<div style="margin:8px 0"><b>${l}</b><div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}"${org ? ' data-orgcopy="1"' : ''}>Copy</button></div></div>`;
-  return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>${row('Player view', pl)}${row('Spectator view', sp)}<div class="row"><button class="btn" id="sharebtn">Share player link…</button><button class="btn sec" id="sharespectator">Share spectator link…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div class="shareqrs">${qrImg(pl, 200)}<div class="small muted" style="text-align:center;margin-bottom:8px">Player</div>${qrImg(sp, 200)}<div class="small muted" style="text-align:center">Spectator</div></div></div>
+  const row = (l, u, org, note) => `<div style="margin:8px 0"><b>${l}</b>${note ? ` <span class="small muted">${note}</span>` : ''}<div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}"${org ? ' data-orgcopy="1"' : ''}>Copy</button></div></div>`;
+  const plRow = pl ? row('Player view', pl, false, 'For players in this session') : `<div style="margin:8px 0" id="plpending"><b>Player view</b> <span class="small muted">Preparing the player link…</span></div>`;
+  return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>${plRow}${row('Spectator view', sp)}<div class="row"><button class="btn" id="sharebtn">Share player link…</button><button class="btn sec" id="sharespectator">Share spectator link…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div class="shareqrs">${pl ? qrImg(pl, 200) : ''}<div class="small muted" style="text-align:center;margin-bottom:8px">Player · for players in this session</div>${qrImg(sp, 200)}<div class="small muted" style="text-align:center">Spectator</div></div>
+  <p class="small muted">Each player picks their name once on their phone; only that phone can then enter their scores. If the player link got out to the wrong people, make a new one: the old link and QR stop working, and players who already picked a name keep it once they open the new link.</p><div class="row"><button class="btn sec sm" id="regenpc">New player link…</button></div></div>
   <div class="card">${row('TV / big screen', tv)}</div>
   <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${row('Organizer', ad, true)}</div>`;
 }
@@ -2549,6 +2682,8 @@ function bindAdmin() {
   app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const id = b.dataset.swap; act({ type: 'swap', roundId: id, a: $(`[data-swapa="${id}"]`).value, b: $(`[data-swapb="${id}"]`).value }); });
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
+  app.querySelectorAll('[data-release]').forEach(b => b.onclick = () => releaseClaim(b.dataset.release));
+  const rg = $('#regenpc'); if (rg) rg.onclick = () => { if (confirm('Make a new player link? The current player link and QR stop working right away. Players who already picked their name keep it once they open the new link.')) ensurePlayerCode(true); };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
 }
 async function adminAct(k) {
@@ -2677,22 +2812,25 @@ function openDeleteDialog(sess) {
 }
 function sessionRole(s) {
   if (s && s.role === 'organizer') return 'organizer';
-  if (s && s.role === 'player') return 'player';
+  if (s && s.role === 'player') return (REMOTE && !s.code) ? 'spectator' : 'player';
   if (s && s.role === 'spectator') return 'spectator';
-  return (s && s.key) ? 'organizer' : 'player';
+  return (s && s.key) ? 'organizer' : (REMOTE ? 'spectator' : 'player');
 }
 const ROLE_RANK = { spectator: 1, player: 2, organizer: 3 };
-function rememberSession(id, key, name, role) {
+function rememberSession(id, key, name, role, code) {
   if (!id) return;
   const l = LS.get('pz-mine', []);
   const prev = l.find(x => x.id === id);
-  const want = role || (key ? 'organizer' : 'player');
+  const want = (role === 'player' && REMOTE && !code) ? 'spectator' : (role || (key ? 'organizer' : 'player'));
   const prevRole = prev ? sessionRole(prev) : null;
   const nextRole = (ROLE_RANK[want] || 0) > (ROLE_RANK[prevRole] || 0) ? want : (prevRole || want);
   const nextKey = nextRole === 'organizer' ? (key || (prev && prev.key) || null) : null;
   const nextName = name || (prev && prev.name) || 'Session';
   const rest = l.filter(x => x.id !== id);
-  rest.unshift({ id, key: nextKey, name: nextName, at: Date.now(), role: nextRole });
+  const nextCode = nextRole === 'player' ? (code || (prev && prev.code) || null) : null;
+  const entry = { id, key: nextKey, name: nextName, at: Date.now(), role: nextRole };
+  if (nextCode) entry.code = nextCode;
+  rest.unshift(entry);
   LS.set('pz-mine', rest.slice(0, 30));
   if (nextKey) LS.set('pz-key-' + id, nextKey);
 }
@@ -2712,7 +2850,7 @@ function mineRow(s, state) {
   let sub = `<span class="small muted">${esc(date)}</span>`;
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
-  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id, 'watch') : sl(s.id);
+  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id, 'watch') : (s.code ? sl(s.id, 'p/' + s.code) : sl(s.id));
   const roleLabel = role === 'organizer' ? 'Organizer' : role === 'spectator' ? 'Spectator' : 'Player';
   const label = `<span class="pill role-${role}">${roleLabel}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
@@ -2723,7 +2861,7 @@ function mineRow(s, state) {
       ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a><a class="btn sec sm" href="${sl(s.id, 'watch')}">Spectator view</a>${del}${rm}`
       : role === 'spectator'
         ? `<a class="btn sm" href="${sl(s.id, 'watch')}">Spectator view</a>${rm}`
-        : `<a class="btn sm" href="${sl(s.id)}">Player view</a>${rm}`);
+        : `<a class="btn sm" href="${s.code ? sl(s.id, 'p/' + s.code) : sl(s.id)}">Player view</a>${rm}`);
   return `<div class="row minerow" data-sid="${esc(s.id)}" data-role="${role}"><span class="grow"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a> ${label}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
@@ -2780,7 +2918,7 @@ function renderTV() {
   const c = cur(), u = upc();
   app.innerHTML = `<div class="tvgrid"><div>${podiumHTML()}${c ? `<h1>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h1><div class="courts">${c.matches.map(m => courtCard(c, m, {})).join('')}</div>${sittingBox(c)}` : '<h1>Waiting for round 1…</h1>'}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, {})).join('')}</div>${sittingBox(u, 'Sitting next')}`) : ''}</div>
-  <div><h2>Top players</h2><div class="card">${standingsTable(8)}</div><div class="card" style="text-align:center"><b>Scan for your next game & to enter scores</b><br>${qrImg(playerLink(), 220)}</div></div></div>`;
+  <div><h2>Top players</h2><div class="card">${standingsTable(8)}</div><div class="card" style="text-align:center">${playerLink() ? `<b>Scan for your next game & to enter scores</b><br>${qrImg(playerLink(), 220)}` : `<b>Scan to follow along</b><br>${qrImg(spectatorLink(), 220)}`}</div></div></div>`;
 }
 // ---------- PRINT
 function renderPrint() {
@@ -2834,11 +2972,20 @@ function boot() {
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Player view</a></p></div>`; return; }
+  if (REMOTE && route.view === 'player') {
+    const r0 = route;
+    app.innerHTML = '<div class="card"><p class="muted">Loading…</p></div>';
+    resolvePlayerAccess().then(() => { if (route === r0) bootLoad(); });
+    return;
+  }
+  bootLoad();
+}
+function bootLoad() {
   const bootId = route.id, bootView = route.view;
   load().then(st => {
     if (!route || route.id !== bootId || route.view !== bootView) return;
     if (st === 'ok' && S && (route.view === 'admin' || route.view === 'player' || route.view === 'watch')) {
-      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player');
+      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player', route.view === 'player' ? route.pcode : null);
     }
     if (st === 'ok' && route.view !== 'print') startLive();
     let notes = null;

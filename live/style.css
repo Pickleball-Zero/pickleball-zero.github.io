@@ -185,3 +185,15 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
   body.watch .standings-watch table{font-size:20px}
   body.watch .standings-watch th,body.watch .standings-watch td{padding:10px 12px}
 }
+
+/* player access: "Who are you?" picker, claims */
+.claimlist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.claimbtn { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line, #ccd); background: var(--card, #fff); color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.claimbtn:hover:not(.taken) { border-color: var(--brand); }
+.claimbtn .cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claimbtn.taken { opacity: .5; cursor: not-allowed; font-weight: 400; }
+.claimbtn.taken .pill { font-size: 11px; }
+.pill.claimed { background: var(--ok); color: var(--card); }
+.pill.unclaimed { opacity: .75; }
+.playingas { gap: 6px; }
+.watchnote { color: var(--warn, #b65c00); }

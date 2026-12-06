@@ -2,6 +2,14 @@
 'use strict';
 const S = typeof module !== 'undefined' && module.exports ? require('./scheduler') : root.PLScheduler;
 const rid = (n = 6) => { const a = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; const r = new Uint8Array(n + 2); (root.crypto || require('crypto').webcrypto).getRandomValues(r); for (const x of r) s += a[x % a.length]; return s; };
+// Names: trim, drop controls / invisible / zero-width / bidi controls, collapse whitespace, cap length (server does the same).
+const INVIS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+const WS = /[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu;
+function cleanName(v, max) {
+  const s = String(v == null ? '' : v).replace(/[<>]/g, '').replace(INVIS, '').replace(WS, ' ').trim();
+  return Array.from(s).slice(0, max || 60).join('').trim();
+}
+const NAME_MAX = { session: 60, player: 30 };
 function newSessionObj(id, adminKey, name, demo) {
   return {
     id, adminKey, name: name || 'Pickleball Zero', demo: !!demo, created: Date.now(), version: 1,
@@ -341,7 +349,7 @@ function act(s, a, isAdmin) {
   if (s.ended && t !== 'reopen' && t !== 'deleteSession' && t !== 'undo' && t !== 'endSession') {
     throw new Error('This session has ended. Reopen it to make changes.');
   }
-  const str = v => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, 40);
+  const str = v => cleanName(v, NAME_MAX.player);
   switch (t) {
     case 'endSession': endSession(s); break;
     case 'reopen': reopenSession(s); break;
@@ -398,7 +406,7 @@ function act(s, a, isAdmin) {
       if (regen) regenUpcoming(s);
       break;
     }
-    case 'rename': { const n = str(a.name); if (n) s.name = n; break; }
+    case 'rename': { const n = cleanName(a.name, NAME_MAX.session); if (n) s.name = n; break; }
     case 'start': {
       if (cur(s)) throw new Error('Session already running.');
       if (!s.courts.length) throw new Error('Add at least one court number first.');
@@ -572,14 +580,14 @@ function importCsv(text, opts) {
     throw new Error('That file does not look like a results CSV from this app. Export one from the Data tab, then try again.');
   }
 
-  const fallbackName = (opts && opts.name) ? String(opts.name).replace(/[<>]/g, '').replace(/\.csv$/i, '').trim().slice(0, 40) : '';
+  const fallbackName = (opts && opts.name) ? cleanName(String(opts.name).replace(/\.csv$/i, ''), NAME_MAX.session) : '';
   const sessRow = sections.session[0];
-  const sessName = sessRow ? (cell(sessRow.row, sessRow.map, 'name') || fallbackName) : fallbackName;
+  const sessName = sessRow ? (cleanName(cell(sessRow.row, sessRow.map, 'name'), NAME_MAX.session) || fallbackName) : fallbackName;
   const s = newSessionObj(rid(), null, sessName || 'Imported session', false);
   s.log = [];
   const idOf = {};
   const ensurePlayer = (name, g) => {
-    const n = String(name || '').replace(/[<>]/g, '').trim().slice(0, 40);
+    const n = cleanName(name, NAME_MAX.player);
     if (!n || n === '?' || /^(sitting|session|team|roster|round|standings_rank)$/i.test(n)) return null;
     const k = n.toLowerCase();
     if (idOf[k]) {
@@ -851,6 +859,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

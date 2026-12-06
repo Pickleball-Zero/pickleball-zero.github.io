@@ -27,7 +27,7 @@ window.PL_REMOTE = true;
   async function getRow(id) {
     const row = await rpc('pl_get_session', { p_id: id });
     if (!row) throw fail('Session not found', 404);
-    if (row.deleted) throw fail('This session was deleted by the organizer', 410, { code: 'deleted' });
+    if (row.deleted) throw fail(row.message || 'This session was removed by the organizer.', 410, { code: 'deleted', reason: row.reason || 'organizer' });
     return row;
   }
   const docOf = row => Object.assign({}, row.state, { id: row.id, name: row.name, version: row.version });
@@ -48,7 +48,7 @@ window.PL_REMOTE = true;
     opts = opts || {};
     const body = opts.body ? JSON.parse(opts.body) : {};
     if (path === '/api/sessions') {
-      const name = String(body.name || 'Pickleball Zero').replace(/[<>]/g, '').slice(0, 40);
+      const name = E().cleanName(body.name, E().NAME_MAX.session) || 'Pickleball Zero';
       let s = freshDoc(name, !!body.demo);
       if (body.copyFrom) {
         const o = docOf(await getRow(body.copyFrom));
@@ -76,7 +76,7 @@ window.PL_REMOTE = true;
       const j = await rpc('pl_create_session', { p_name: name, p_state: s });
       return { id: j.id, key: j.key };
     }
-    const m = path.match(/^\/api\/s\/([a-f0-9]{16})(\/action)?$/);
+    const m = path.match(/^\/api\/s\/([a-f0-9]{32}|[a-f0-9]{16})(\/action)?$/);
     if (!m) throw fail('Bad session link.', 400);
     const id = m[1];
     if (!m[2]) {
@@ -130,5 +130,5 @@ window.PL_REMOTE = true;
     const q = window.qrcode(0, 'M'); q.addData(text); q.make();
     return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true, alt: 'QR code' });
   }
-  window.PLRemote = { api, subscribe, qrSvg, rpc };
+  window.PLRemote = { api, subscribe, qrSvg, rpc, ID_RE: /^(?:[a-f0-9]{32}|[a-f0-9]{16})$/ };
 })();

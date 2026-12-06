@@ -24,7 +24,7 @@ function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
   let pathPart = location.pathname, qs = location.search;
   if (REMOTE) { const h = location.hash.replace(/^#/, ''); const i = h.indexOf('?'); pathPart = i >= 0 ? h.slice(0, i) : h; qs = i >= 0 ? h.slice(i) : ''; }
-  const m = pathPart.match(/^\/s\/([a-f0-9]{10,16})(?:\/(admin|tv|print))?\/?$/);
+  const m = pathPart.match(REMOTE ? /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print))?\/?$/ : /^\/s\/([a-f0-9]{32}|[a-f0-9]{16}|[a-f0-9]{10})(?:\/(admin|tv|print))?\/?$/);
   if (!m) return { view: 'home' };
   const id = m[1]; const q = new URLSearchParams(qs);
   let view = m[2] || 'player';
@@ -57,8 +57,14 @@ async function load() {
     if (!routeStill(id, view)) return 'stale';
     if (e.status === 410 || (e.data && e.data.code === 'deleted')) {
       forgetSession(route.id);
-      app.innerHTML = `<div class="card"><h1>This session was deleted by the organizer</h1><p>The session and its games are gone. <a href="${HOME}">Go home</a></p></div>`;
+      const why = (e.data && e.data.reason) === 'expired' ? 'This session expired after 120 days without activity.' : 'This session was removed by the organizer.';
+      app.innerHTML = `<div class="card" id="removedcard"><h1>${esc(why)}</h1><p>The session and its games are no longer available.</p><div class="row" style="margin-top:12px"><a class="btn" href="${HOME}" id="gohome">Go home</a></div></div>`;
       stopLive(); return 'deleted';
+    }
+    if (e.status === 429 && e.data && e.data.code === 'locked') {
+      if (S && S.id === route.id) { $('#live').className = 'live off'; return 'error'; }
+      app.innerHTML = `<div class="card" id="lockedcard"><h1>Too many invalid links</h1><p>Too many invalid links, try again in a few minutes.</p><div class="row" style="margin-top:12px"><a class="btn" href="${HOME}">Go home</a></div></div>`;
+      stopLive(); return 'locked';
     }
     if (e.status === 404) {
       const listed = LS.get('pz-mine', []).some(x => x.id === route.id);
@@ -249,7 +255,7 @@ function renderPlayer() {
   $('#sharebtn').onclick = sharePlayer;
 }
 async function sharePlayer() { const u = playerLink(); if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
-function copy(t) { (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Link copied')).catch(() => { prompt('Copy this link:', t); }); }
+function copy(t, org) { const msg = org ? 'Organizer link copied. Anyone with it can change or delete this session. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Organizer link (keep private):' : 'Copy this link:', t); }); }
 
 // ---------- SCORE MODAL
 function openScore(mid) {
@@ -486,10 +492,10 @@ function adminSettings() {
 function adminShare() {
   if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show players the <b>TV</b> view, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV view in a second browser tab or on a tablet mirrored to a TV; it updates as you score.</p></div>`;
   const pl = playerLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
-  const row = (l, u) => `<div style="margin:8px 0"><b>${l}</b><div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}">Copy</button></div></div>`;
+  const row = (l, u, org) => `<div style="margin:8px 0"><b>${l}</b><div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}"${org ? ' data-orgcopy="1"' : ''}>Copy</button></div></div>`;
   return `<div class="card"><h2 style="margin-top:0">Player link</h2><p>Text this to players or let them scan the QR. They can see their next game and enter scores.</p>${row('Player view', pl)}<div class="row"><button class="btn" id="sharebtn">Share…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div style="margin-top:12px">${qrImg(pl, 240)}</div></div>
   <div class="card">${row('TV / big screen', tv)}</div>
-  <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><p class="small muted">Anyone with this link can change the session. Bookmark it.</p>${row('Organizer', ad)}</div>`;
+  <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${row('Organizer', ad, true)}</div>`;
 }
 function adminData() {
   const endBit = S.ended
@@ -597,7 +603,7 @@ function bindAdmin() {
   app.querySelectorAll('[data-teaminfo]').forEach(b => b.onclick = () => toast(b.getAttribute('aria-label') || 'Fixed team'));
   app.querySelectorAll('[data-unteam]').forEach(b => b.onclick = () => act({ type: 'unsetTeam', teamId: b.dataset.unteam }));
   app.querySelectorAll('[data-court]').forEach(b => b.onclick = () => { if (S.ended) return; const n = +b.dataset.court; const c = new Set(S.courts); c.has(n) ? c.delete(n) : c.add(n); applyCourts([...c]); });
-  app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy));
+  app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy, !!b.dataset.orgcopy));
   app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const id = b.dataset.swap; act({ type: 'swap', roundId: id, a: $(`[data-swapa="${id}"]`).value, b: $(`[data-swapb="${id}"]`).value }); });
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -793,24 +799,26 @@ function bindMineList() {
 async function refreshMineList() {
   if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc) return;
   const mine = LS.get('pz-mine', []);
-  await Promise.all(mine.map(async s => {
-    const rowEl = app.querySelector('.minerow[data-sid="' + s.id + '"]');
-    try {
-      const row = await window.PLRemote.rpc('pl_get_session', { p_id: s.id });
-      if (row && row.deleted) { forgetSession(s.id); if (rowEl) rowEl.remove(); }
-      else if (!row) { if (rowEl) rowEl.outerHTML = mineRow(s, 'gone'); }
-      else {
-        if (row.name && row.name !== s.name) {
-          const l = LS.get('pz-mine', []); const it = l.find(x => x.id === s.id);
-          if (it) { it.name = row.name; LS.set('pz-mine', l); s = it; }
-        }
-        if (rowEl) rowEl.outerHTML = mineRow(s, 'ok');
-      }
-    } catch (e) {
-      if (e && e.status === 404) { if (rowEl) rowEl.outerHTML = mineRow(s, 'gone'); }
-      else if (rowEl) rowEl.outerHTML = mineRow(s, 'error');
-    }
-  }));
+  const rowOf = id => app.querySelector('.minerow[data-sid="' + id + '"]');
+  // Entries already known to be gone are not re-checked, so a stale list can't keep counting as bad links.
+  mine.filter(s => s.gone).forEach(s => { const el = rowOf(s.id); if (el) el.outerHTML = mineRow(s, 'gone'); });
+  const ask = mine.filter(s => !s.gone).map(s => s.id).slice(0, 30);
+  let rows = [];
+  if (ask.length) {
+    try { const j = await window.PLRemote.rpc('pl_session_status', { p_ids: ask }); rows = (j && j.rows) || []; }
+    catch (e) { ask.forEach(id => { const s = mine.find(x => x.id === id); const el = rowOf(id); if (s && el) el.outerHTML = mineRow(s, 'error'); }); bindMineList(); return; }
+  }
+  const l = LS.get('pz-mine', []);
+  for (const r of rows) {
+    const it = l.find(x => x.id === r.id); const el = rowOf(r.id);
+    if (!it) continue;
+    if (r.status === 'deleted') { forgetSession(r.id); if (el) el.remove(); continue; }
+    if (r.status === 'missing') { it.gone = true; if (el) el.outerHTML = mineRow(it, 'gone'); continue; }
+    if (r.status === 'ok') { if (r.name && r.name !== it.name) it.name = r.name; if (el) el.outerHTML = mineRow(it, 'ok'); continue; }
+    if (el) el.outerHTML = mineRow(it, 'error');
+  }
+  const fresh = LS.get('pz-mine', []);
+  LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); return u ? Object.assign({}, x, { name: u.name, gone: !!u.gone }) : x; }));
   bindMineList();
 }
 
@@ -846,7 +854,7 @@ function renderHome() {
   ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}`;
   bindMineList();
   if (REMOTE && mine.length) refreshMineList();
-  $('#create').onclick = async () => { const name = $('#newname').value.trim() || 'Pickleball Zero'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); };
+  $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
   $('#demo').onclick = async () => {
     const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: 'DEMO – sample names', demo: true }) });

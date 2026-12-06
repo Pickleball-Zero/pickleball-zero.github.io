@@ -137,3 +137,6 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .mineacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .minerm{min-width:38px;padding:6px 10px;font-size:18px;line-height:1}
 .minerow-gone{color:var(--bad)}
+
+.danger-sheet{border-top:6px solid var(--bad)}
+.danger-sheet h2{color:var(--bad)}

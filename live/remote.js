@@ -27,6 +27,7 @@ window.PL_REMOTE = true;
   async function getRow(id) {
     const row = await rpc('pl_get_session', { p_id: id });
     if (!row) throw fail('Session not found', 404);
+    if (row.deleted) throw fail('This session was deleted by the organizer', 410, { code: 'deleted' });
     return row;
   }
   const docOf = row => Object.assign({}, row.state, { id: row.id, name: row.name, version: row.version });
@@ -113,11 +114,14 @@ window.PL_REMOTE = true;
   }
 
   // Realtime: public broadcast topic per session ("pl:<id>"), payload is just the new version number.
-  function subscribe(id, onVersion, onStatus) {
+  function subscribe(id, onVersion, onStatus, onDeleted) {
     const c = sb(); if (!c) { onStatus(false); return () => { }; }
     const ch = c.channel('pl:' + id, { config: { private: false } });
-    ch.on('broadcast', { event: 'v' }, msg => { const v = msg && msg.payload && msg.payload.v; onVersion(+v); })
-      .subscribe(st => onStatus(st === 'SUBSCRIBED'));
+    ch.on('broadcast', { event: 'v' }, msg => {
+      const p = msg && msg.payload;
+      if (p && p.deleted) { if (onDeleted) onDeleted(); return; }
+      const v = p && p.v; onVersion(+v);
+    }).subscribe(st => onStatus(st === 'SUBSCRIBED'));
     return () => { try { c.removeChannel(ch); } catch (e) { } };
   }
 

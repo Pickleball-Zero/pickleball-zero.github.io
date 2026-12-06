@@ -44,6 +44,11 @@ async function api(path, opts = {}) {
 async function load() {
   try { const j = await api('/api/s/' + route.id); setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : ''); return 'ok'; }
   catch (e) {
+    if (e.status === 410 || (e.data && e.data.code === 'deleted')) {
+      forgetSession(route.id);
+      app.innerHTML = `<div class="card"><h1>This session was deleted by the organizer</h1><p>The session and its games are gone. <a href="${HOME}">Go home</a></p></div>`;
+      stopLive(); return 'deleted';
+    }
     if (e.status === 404) {
       const listed = LS.get('pz-mine', []).some(x => x.id === route.id);
       app.innerHTML = `<div class="card"><h1>Session not found</h1><p>This session may have been deleted.</p><div class="row" style="margin-top:12px">${listed ? `<button type="button" class="btn sec" id="deadrm">Remove from this device</button>` : ''}<a class="btn" href="${HOME}">Go home</a></div></div>`;
@@ -81,7 +86,7 @@ function startLive() {
   if (LOCAL) { window.addEventListener('storage', () => load()); return; }
   if (REMOTE) {
     const id = route.id;
-    unsub = window.PLRemote.subscribe(id, v => { if (!route || route.id !== id) return; if (!S || v !== S.version) load(); }, ok => { sseOK = ok; $('#live').className = 'live ' + (ok ? 'on' : 'off'); });
+    unsub = window.PLRemote.subscribe(id, v => { if (!route || route.id !== id) return; if (!S || v !== S.version) load(); }, ok => { sseOK = ok; $('#live').className = 'live ' + (ok ? 'on' : 'off'); }, () => { if (!route || route.id !== id) return; load(); });
     // 5-second polling fallback (slower when Realtime is connected)
     pollT = setInterval(() => { if (document.visibilityState !== 'visible') return; if (!sseOK || Date.now() - lastLoad > 20000) load(); }, 5000);
     return;
@@ -483,7 +488,7 @@ function adminData() {
   <div class="card"><h2 style="margin-top:0">Undo</h2><p class="small muted">Rolls back the last change (including a score a player just entered).</p><button class="btn sec" data-act="undo">↶ Undo last change</button></div>
   <div class="card"><h2 style="margin-top:0">Recent activity</h2>${(S.log || []).slice(-15).reverse().map(l => `<div class="small">${new Date(l.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — ${esc(l.msg)}</div>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>
   <div class="card"><h2 style="margin-top:0">New session</h2><p class="small muted">For another day: copies players (all checked out), fixed teams, courts and settings. No games.</p><div class="row"><input id="newname" data-keep="newname" placeholder="Session name" aria-label="New session name"><button class="btn sec" data-act="newCopy">Create</button></div></div>
-  <div class="card"><h2 style="margin-top:0">Danger zone</h2><div class="row"><button class="btn warn" data-act="reset">Reset games (keep players)</button><button class="btn bad" data-act="delete">Delete session</button></div></div>`;
+  <div class="card"><h2 style="margin-top:0">Danger zone</h2><div class="row"><button class="btn warn" data-act="reset">Reset games (keep players)</button><button class="btn bad" data-act="delete">Delete session from database</button></div></div>`;
 }
 
 async function applyCourts(courts) {
@@ -613,7 +618,7 @@ async function adminAct(k) {
       case 'csvLocal': { const b = new Blob([REMOTE ? window.PLEngine.csv(S) : window.PLLocal.csv()], { type: 'text/csv' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'pickleball-zero-results.csv'; document.body.appendChild(a); a.click(); a.remove(); break; }
       case 'undo': await act({ type: 'undo' }); toast('Undone'); break;
       case 'reset': { const t = prompt('This clears every round and score but keeps players and courts. Type RESET to confirm.'); if (t === 'RESET') await act({ type: 'reset', confirm: 'RESET' }); break; }
-      case 'delete': { const t = prompt('Delete this whole session for everyone? Type DELETE to confirm.'); if (t === 'DELETE') { await act({ type: 'deleteSession' }); forgetSession(S.id); if (LOCAL) { location.hash = '#/admin'; location.reload(); } else go(HOME); } break; }
+      case 'delete': openDeleteDialog({ id: S.id, key: KEY, name: S.name, state: S }); break;
       case 'newCopy': { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: $('#newname').value || 'Pickleball Zero', copyFrom: S.id, copyKey: KEY }) }); if (LOCAL) { location.hash = '#/admin'; location.reload(); break; } rememberSession(j.id, j.key, $('#newname').value || 'Pickleball Zero'); go(sl(j.id, 'admin', j.key)); break; }
     }
   } catch (e) { }
@@ -647,6 +652,69 @@ function showImportNotes(notes) {
   const close = () => { modal.hidden = true; modal.innerHTML = ''; };
   $('#impok').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
 }
+function downloadCsv(state, name) {
+  const text = window.PLEngine.csv(state);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = 'pickleball-zero-results.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function openDeleteDialog(sess) {
+  if (!sess || !sess.id || !sess.key) return;
+  const modal = $('#modal'); modal.hidden = false;
+  const warn = 'Are you sure you want to delete all data? This cannot be undone. Export the session first if you want a backup.';
+  modal.innerHTML = `<div class="sheet danger-sheet" role="dialog" aria-modal="true" aria-labelledby="deltitle">
+    <h2 id="deltitle" style="margin-top:0;color:var(--bad)">Delete session from database</h2>
+    <p id="delwarn">${esc(warn)}</p>
+    <p class="small muted">This removes the session for everyone, not just from this device.</p>
+    <div class="row" style="margin-top:8px"><button type="button" class="btn" id="delexport">Export</button></div>
+    <label class="grow" style="display:block;margin-top:12px">Type DELETE or the session name to confirm
+      <input id="delconfirm" autocomplete="off" aria-label="Type DELETE or the session name to confirm">
+    </label>
+    <p class="small" id="delerr" style="color:var(--bad);display:none"></p>
+    <div class="row" style="margin-top:12px"><button type="button" class="btn bad" id="delgo" disabled>Delete session from database</button><button type="button" class="btn sec" id="delcancel">Cancel</button></div>
+  </div>`;
+  const close = () => { modal.hidden = true; modal.innerHTML = ''; };
+  const name = (sess.name || '').trim();
+  const unlock = () => {
+    const v = ($('#delconfirm').value || '').trim();
+    $('#delgo').disabled = !(v === 'DELETE' || (name && v === name));
+  };
+  $('#delconfirm').oninput = unlock; unlock();
+  $('#delcancel').onclick = close;
+  modal.onclick = e => { if (e.target === modal) close(); };
+  $('#delexport').onclick = async () => {
+    try {
+      let state = sess.state;
+      if (!state) {
+        const prev = KEY; KEY = sess.key;
+        try { state = await api('/api/s/' + sess.id); } finally { KEY = prev; }
+      }
+      downloadCsv(state, name);
+    } catch (e) { const err = $('#delerr'); err.style.display = ''; err.textContent = (e && e.message) || 'Could not export.'; }
+  };
+  $('#delgo').onclick = async () => {
+    if ($('#delgo').disabled) return;
+    $('#delgo').disabled = true;
+    try {
+      const prev = KEY; KEY = sess.key;
+      let r;
+      try { r = await api('/api/s/' + sess.id + '/action', { method: 'POST', body: JSON.stringify({ type: 'deleteSession' }) }); }
+      finally { KEY = prev; }
+      forgetSession(sess.id);
+      close();
+      if (LOCAL) { location.hash = '#/admin'; location.reload(); return; }
+      if (route && route.id === sess.id) {
+        app.innerHTML = `<div class="card"><h1>This session was deleted by the organizer</h1><p>The session and its games are gone. <a href="${HOME}">Go home</a></p></div>`;
+        stopLive();
+        setTimeout(() => go(HOME), 600);
+      } else renderHome();
+    } catch (e) {
+      const err = $('#delerr'); err.style.display = ''; err.textContent = (e && e.message) || 'Could not delete.';
+      unlock();
+    }
+  };
+}
 function rememberSession(id, key, name) {
   if (!id) return;
   const l = LS.get('pz-mine', []).filter(x => x.id !== id);
@@ -670,9 +738,10 @@ function mineRow(s, state) {
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
+  const del = (s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
   const links = state === 'gone'
     ? `<button type="button" class="btn sm sec" data-forget="${esc(s.id)}">Remove</button>`
-    : `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a>${rm}`;
+    : `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a>${del}${rm}`;
   return `<div class="row minerow" data-sid="${esc(s.id)}"><span class="grow"><b>${esc(s.name || 'Session')}</b><br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
@@ -684,6 +753,14 @@ function bindMineList() {
       confirmForget(s);
     };
   });
+  app.querySelectorAll('[data-dbdel]').forEach(b => {
+    b.onclick = ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      const id = b.getAttribute('data-dbdel');
+      const s = LS.get('pz-mine', []).find(x => x.id === id);
+      if (s && s.key) openDeleteDialog(s);
+    };
+  });
 }
 async function refreshMineList() {
   if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc) return;
@@ -692,7 +769,8 @@ async function refreshMineList() {
     const rowEl = app.querySelector('.minerow[data-sid="' + s.id + '"]');
     try {
       const row = await window.PLRemote.rpc('pl_get_session', { p_id: s.id });
-      if (!row) { if (rowEl) rowEl.outerHTML = mineRow(s, 'gone'); }
+      if (row && row.deleted) { forgetSession(s.id); if (rowEl) rowEl.remove(); }
+      else if (!row) { if (rowEl) rowEl.outerHTML = mineRow(s, 'gone'); }
       else {
         if (row.name && row.name !== s.name) {
           const l = LS.get('pz-mine', []); const it = l.find(x => x.id === s.id);

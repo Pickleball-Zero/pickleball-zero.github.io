@@ -176,6 +176,35 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .watchban{border-left:5px solid var(--brand)}
 .shareqrs{margin-top:12px}
 .shareqrs .qr{margin:8px auto}
+/* Share tab: color-coded Player / Spectator boxes. Stacked on phones, two equal columns from 700px (iPad portrait and up). */
+.sharegrid{display:grid;grid-template-columns:1fr;gap:12px;margin:12px 0 16px;align-items:stretch}
+.sharebox{border-radius:16px;padding:16px 16px 18px;text-align:center;border:2px solid;min-width:0}
+.sharebox-h{margin:0 0 4px;font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.sharebox-note{margin:0 0 8px;font-size:14px;font-weight:600}
+.sharebox .shareqr{display:flex;justify-content:center;margin:12px 0 14px}
+.sharebox .qr{width:200px;height:200px;padding:12px;background:#fff;box-sizing:border-box;flex:none}
+.sharebox .copyrow{text-align:left;margin:0 0 10px}
+.sharebox>.btn{width:100%}.sharebox .copyrow input{background:#fff;color:#0d1b14;border:1px solid rgba(0,0,0,.15)}
+.sharebox.players{background:var(--share-p-bg);border-color:var(--share-p-bd)}
+.sharebox.players .sharebox-h,.sharebox.players .sharebox-note{color:var(--share-p-hd)}
+.sharebox.spectators{background:var(--share-s-bg);border-color:var(--share-s-bd)}
+.sharebox.spectators .sharebox-h,.sharebox.spectators .sharebox-note{color:var(--share-s-hd)}
+:root{--share-p-bg:#d8f3e6;--share-p-bd:#0b5d3b;--share-p-hd:#094c31;--share-s-bg:#e3e7fb;--share-s-bd:#3a3fb0;--share-s-hd:#262b86}
+[data-theme=dark]{--share-p-bg:#123226;--share-p-bd:#3ccf8e;--share-p-hd:#8ee8b8;--share-s-bg:#1a2148;--share-s-bd:#8aa0ff;--share-s-hd:#c5d0ff}
+@media (min-width:700px){
+  .sharegrid{grid-template-columns:1fr 1fr;gap:16px}
+  .sharebox{padding:20px 18px 22px;display:flex;flex-direction:column}
+  .sharebox-h{font-size:34px}
+  .sharebox .shareqr{flex:1;align-items:center}
+  .sharebox .qr{width:240px;height:240px;padding:14px}
+}
+@media (min-width:1024px){
+  .sharebox-h{font-size:40px}
+  .sharebox .qr{width:280px;height:280px;padding:16px}
+}
+@media (min-width:1280px){
+  .sharebox .qr{width:320px;height:320px;padding:18px}
+}
 .pill.role-spectator{background:transparent;color:var(--muted);border:1px solid var(--line)}
 @media (min-width: 768px){
   body.watch .team{font-size:26px}

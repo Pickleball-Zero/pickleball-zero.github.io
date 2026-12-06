@@ -187,6 +187,35 @@ th.rk,td.rk{font-weight:800;background:rgba(11,93,59,.08)}
 .watchban{border-left:5px solid var(--brand)}
 .shareqrs{margin-top:12px}
 .shareqrs .qr{margin:8px auto}
+/* Share tab: color-coded Player / Spectator boxes. Stacked on phones, two equal columns from 700px (iPad portrait and up). */
+.sharegrid{display:grid;grid-template-columns:1fr;gap:12px;margin:12px 0 16px;align-items:stretch}
+.sharebox{border-radius:16px;padding:16px 16px 18px;text-align:center;border:2px solid;min-width:0}
+.sharebox-h{margin:0 0 4px;font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.sharebox-note{margin:0 0 8px;font-size:14px;font-weight:600}
+.sharebox .shareqr{display:flex;justify-content:center;margin:12px 0 14px}
+.sharebox .qr{width:200px;height:200px;padding:12px;background:#fff;box-sizing:border-box;flex:none}
+.sharebox .copyrow{text-align:left;margin:0 0 10px}
+.sharebox>.btn{width:100%}.sharebox .copyrow input{background:#fff;color:#0d1b14;border:1px solid rgba(0,0,0,.15)}
+.sharebox.players{background:var(--share-p-bg);border-color:var(--share-p-bd)}
+.sharebox.players .sharebox-h,.sharebox.players .sharebox-note{color:var(--share-p-hd)}
+.sharebox.spectators{background:var(--share-s-bg);border-color:var(--share-s-bd)}
+.sharebox.spectators .sharebox-h,.sharebox.spectators .sharebox-note{color:var(--share-s-hd)}
+:root{--share-p-bg:#d8f3e6;--share-p-bd:#0b5d3b;--share-p-hd:#094c31;--share-s-bg:#e3e7fb;--share-s-bd:#3a3fb0;--share-s-hd:#262b86}
+[data-theme=dark]{--share-p-bg:#123226;--share-p-bd:#3ccf8e;--share-p-hd:#8ee8b8;--share-s-bg:#1a2148;--share-s-bd:#8aa0ff;--share-s-hd:#c5d0ff}
+@media (min-width:700px){
+  .sharegrid{grid-template-columns:1fr 1fr;gap:16px}
+  .sharebox{padding:20px 18px 22px;display:flex;flex-direction:column}
+  .sharebox-h{font-size:34px}
+  .sharebox .shareqr{flex:1;align-items:center}
+  .sharebox .qr{width:240px;height:240px;padding:14px}
+}
+@media (min-width:1024px){
+  .sharebox-h{font-size:40px}
+  .sharebox .qr{width:280px;height:280px;padding:16px}
+}
+@media (min-width:1280px){
+  .sharebox .qr{width:320px;height:320px;padding:18px}
+}
 .pill.role-spectator{background:transparent;color:var(--muted);border:1px solid var(--line)}
 @media (min-width: 768px){
   body.watch .team{font-size:26px}
@@ -2221,7 +2250,7 @@ function podiumHTML() {
 }
 function playerLink() { if (LOCAL) return location.href.split('#')[0] + '#/player'; if (!REMOTE) return abs(sl(S.id)); const c = playerCodeHere(); return c ? abs(sl(S.id, 'p/' + c)) : null; }
 function spectatorLink() { return LOCAL ? location.href.split('#')[0] + '#/watch' : abs(sl(S.id, 'watch')); }
-function qrImg(u, size = 200) { if (LOCAL) return ''; if (REMOTE) return `<div class="qr" style="width:${size}px;height:${size}px" role="img" aria-label="QR code for ${esc(u)}">${window.PLRemote.qrSvg(u)}</div>`; return `<div class="qr"><img src="/qr.svg?t=${encodeURIComponent(u)}" alt="QR code for ${esc(u)}" style="width:${size}px;height:${size}px"></div>`; }
+function qrImg(u, size = 200) { if (LOCAL) return ''; const dim = size ? ` style="width:${size}px;height:${size}px"` : ''; if (REMOTE) return `<div class="qr"${dim} role="img" aria-label="QR code for ${esc(u)}">${window.PLRemote.qrSvg(u)}</div>`; return `<div class="qr"${dim}><img src="/qr.svg?t=${encodeURIComponent(u)}" alt="QR code for ${esc(u)}"${dim}></div>`; }
 
 // keep typed values across re-renders
 function snapshotInputs() { const o = {}; app.querySelectorAll('[data-keep]').forEach(el => o[el.dataset.keep] = { v: el.value, f: document.activeElement === el, s: el.selectionStart }); return o; }
@@ -2566,8 +2595,15 @@ function adminShare() {
   if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show the <b>TV</b> view on a screen, the <b>Spectator</b> view for a read-only phone or tablet, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/watch">Spectator view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV or Spectator view in a second browser tab or on a tablet; it updates as you score.</p></div>`;
   const pl = playerLink(), sp = spectatorLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
   const row = (l, u, org, note) => `<div style="margin:8px 0"><b>${l}</b>${note ? ` <span class="small muted">${note}</span>` : ''}<div class="copyrow"><input readonly value="${esc(u)}" aria-label="${l}"><button class="btn sm" data-copy="${esc(u)}"${org ? ' data-orgcopy="1"' : ''}>Copy</button></div></div>`;
-  const plRow = pl ? row('Player view', pl, false, 'For players in this session') : `<div style="margin:8px 0" id="plpending"><b>Player view</b> <span class="small muted">Preparing the player link…</span></div>`;
-  return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>${plRow}${row('Spectator view', sp)}<div class="row"><button class="btn" id="sharebtn">Share player link…</button><button class="btn sec" id="sharespectator">Share spectator link…</button><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div><div class="shareqrs">${pl ? qrImg(pl, 200) : ''}<div class="small muted" style="text-align:center;margin-bottom:8px">Player · for players in this session</div>${qrImg(sp, 200)}<div class="small muted" style="text-align:center">Spectator</div></div>
+  const shareBox = (kind, title, note, u, shareId, shareLabel) => {
+    const body = u
+      ? `<div class="shareqr">${qrImg(u, 0)}</div><div class="copyrow"><input readonly value="${esc(u)}" aria-label="${title}"><button class="btn sm" data-copy="${esc(u)}">Copy</button></div><button type="button" class="btn${kind === 'spectators' ? ' sec' : ''}" id="${shareId}">${shareLabel}</button>`
+      : `<p class="small muted" style="margin:12px 0 0">Preparing the player link…</p>`;
+    return `<div class="sharebox ${kind}"${u ? '' : ' id="plpending"'}><h3 class="sharebox-h">${title}</h3>${note ? `<p class="sharebox-note">${esc(note)}</p>` : ''}${body}</div>`;
+  };
+  return `<div class="card"><h2 style="margin-top:0">Player and spectator links</h2><p>Text the <b>player</b> link to people who will enter scores, or the <b>spectator</b> link to people who just want to follow along. They can also scan the matching QR.</p>
+  <div class="shareqrs sharegrid">${shareBox('players', 'Players', 'For players in this session', pl, 'sharebtn', 'Share player link…')}${shareBox('spectators', 'Spectators', '', sp, 'sharespectator', 'Share spectator link…')}</div>
+  <div class="row"><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div>
   <p class="small muted">Each player picks their name once on their phone; only that phone can then enter their scores. If the player link got out to the wrong people, make a new one: the old link and QR stop working, and players who already picked a name keep it once they open the new link.</p><div class="row"><button class="btn sec sm" id="regenpc">New player link…</button></div></div>
   <div class="card">${row('TV / big screen', tv)}</div>
   <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${row('Organizer', ad, true)}</div>`;

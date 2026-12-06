@@ -41,9 +41,20 @@ async function api(path, opts = {}) {
   if (!r.ok || (j && j.error)) { const e = new Error((j && j.error) || ('HTTP ' + r.status)); e.status = (j && j.status) || r.status; e.data = j; throw e; }
   return j;
 }
+function routeStill(id, view) { return route && route.id === id && route.view === view && view !== 'home'; }
 async function load() {
-  try { const j = await api('/api/s/' + route.id); setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : ''); return 'ok'; }
+  const id = route && route.id, view = route && route.view;
+  try {
+    const j = await api('/api/s/' + id);
+    if (!routeStill(id, view)) return 'stale';
+    setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : '');
+    if (S && (view === 'admin' || view === 'player')) {
+      rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : 'player');
+    }
+    return 'ok';
+  }
   catch (e) {
+    if (!routeStill(id, view)) return 'stale';
     if (e.status === 410 || (e.data && e.data.code === 'deleted')) {
       forgetSession(route.id);
       app.innerHTML = `<div class="card"><h1>This session was deleted by the organizer</h1><p>The session and its games are gone. <a href="${HOME}">Go home</a></p></div>`;
@@ -715,12 +726,24 @@ function openDeleteDialog(sess) {
     }
   };
 }
-function rememberSession(id, key, name) {
+function sessionRole(s) {
+  if (s && s.role === 'organizer') return 'organizer';
+  if (s && s.role === 'player') return 'player';
+  return (s && s.key) ? 'organizer' : 'player';
+}
+function rememberSession(id, key, name, role) {
   if (!id) return;
-  const l = LS.get('pz-mine', []).filter(x => x.id !== id);
-  l.unshift({ id, key, name: name || 'Session', at: Date.now() });
-  LS.set('pz-mine', l.slice(0, 30));
-  if (key) LS.set('pz-key-' + id, key);
+  const l = LS.get('pz-mine', []);
+  const prev = l.find(x => x.id === id);
+  const want = role || (key ? 'organizer' : 'player');
+  const wasOrg = prev && sessionRole(prev) === 'organizer';
+  const nextRole = (want === 'organizer' || wasOrg) ? 'organizer' : 'player';
+  const nextKey = nextRole === 'organizer' ? (key || (prev && prev.key) || null) : null;
+  const nextName = name || (prev && prev.name) || 'Session';
+  const rest = l.filter(x => x.id !== id);
+  rest.unshift({ id, key: nextKey, name: nextName, at: Date.now(), role: nextRole });
+  LS.set('pz-mine', rest.slice(0, 30));
+  if (nextKey) LS.set('pz-key-' + id, nextKey);
 }
 function forgetSession(id) {
   LS.set('pz-mine', LS.get('pz-mine', []).filter(x => x.id !== id));
@@ -733,16 +756,21 @@ function confirmForget(s) {
   renderHome();
 }
 function mineRow(s, state) {
+  const role = sessionRole(s);
   const date = s.at ? new Date(s.at).toLocaleDateString() : '';
   let sub = `<span class="small muted">${esc(date)}</span>`;
   if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
   if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
+  const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : sl(s.id);
+  const label = `<span class="pill role-${role}">${role === 'organizer' ? 'Organizer' : 'Player'}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
-  const del = (s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
+  const del = (role === 'organizer' && s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
   const links = state === 'gone'
     ? `<button type="button" class="btn sm sec" data-forget="${esc(s.id)}">Remove</button>`
-    : `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a>${del}${rm}`;
-  return `<div class="row minerow" data-sid="${esc(s.id)}"><span class="grow"><b>${esc(s.name || 'Session')}</b><br>${sub}</span><span class="mineacts">${links}</span></div>`;
+    : (role === 'organizer'
+      ? `<a class="btn sm" href="${sl(s.id, 'admin', s.key)}">Organize</a><a class="btn sec sm" href="${sl(s.id)}">Player view</a>${del}${rm}`
+      : `<a class="btn sm" href="${sl(s.id)}">Player view</a>${rm}`);
+  return `<div class="row minerow" data-sid="${esc(s.id)}" data-role="${role}"><span class="grow"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a> ${label}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
   app.querySelectorAll('[data-forget]').forEach(b => {
@@ -813,7 +841,8 @@ function renderHome() {
   <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
   <p class="small muted">You'll get a private organizer link and a player link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
-  <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p></div>
+  <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session list and settings in your browser on this device only, and you can remove them anytime.</p></div>
   ${mine.length ? `<div class="card" id="minelist"><h2 style="margin-top:0">Your sessions on this device</h2><p class="small muted">This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p>${mine.map(s => mineRow(s)).join('')}</div>` : ''}`;
   bindMineList();
   if (REMOTE && mine.length) refreshMineList();
@@ -849,8 +878,12 @@ function boot() {
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Player view</a></p></div>`; return; }
+  const bootId = route.id, bootView = route.view;
   load().then(st => {
-    if (st === 'ok' && route.view === 'admin' && S) rememberSession(route.id, KEY, S.name);
+    if (!route || route.id !== bootId || route.view !== bootView) return;
+    if (st === 'ok' && S && (route.view === 'admin' || route.view === 'player')) {
+      rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : 'player');
+    }
     if (st === 'ok' && route.view !== 'print') startLive();
     let notes = null;
     try { notes = JSON.parse(sessionStorage.getItem('pz-import-notes') || 'null'); sessionStorage.removeItem('pz-import-notes'); } catch (e) { }

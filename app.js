@@ -198,13 +198,14 @@ async function load() {
   }
 }
 let lastLoad = 0, autoBusy = false;
+let pinScroll = false;
 function setState(j) {
   lastLoad = Date.now();
   if (S && S.id === j.id && j.version < S.version) return;
   if (S && S.id === j.id && !j.claimed && S.claimed) { j.claimed = S.claimed; j.pcGen = S.pcGen; j.pcSet = S.pcSet; }
   S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : '');
   if (REMOTE && route.view === 'player' && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
-  render();
+  pinScroll = true; render(); pinScroll = false;
   if (REMOTE) { maybeAutoAdvance(); ensurePlayerCode(); }
 }
 // Players' scores are saved by the database; the organizer's open device starts the next round when auto-advance is on.
@@ -276,6 +277,30 @@ function editState(r, m, opts) {
   return { ok: true };
 }
 const openHist = new Set();
+// Remember each round's open/closed state for this tab and session. Live polling rebuilds the <details>
+// from scratch; without this, a round the organizer opened would collapse again (and an ended "current"
+// round would re-open). sessionStorage keeps the choices for the life of the page.
+function roundsOpenKey() { return 'pz-rounds-open-' + ((route && route.id) || (S && S.id) || 'local'); }
+function roundsOpenMap() {
+  try { const o = JSON.parse(sessionStorage.getItem(roundsOpenKey()) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
+}
+function saveRoundsOpen(o) { try { sessionStorage.setItem(roundsOpenKey(), JSON.stringify(o)); } catch (e) { } }
+function rememberRoundOpen(id, open) { const o = roundsOpenMap(); o[id] = !!open; saveRoundsOpen(o); }
+// firstDefault applies only the first time this tab sees the round. After the map is initialized, a newly
+// generated (or just-finished) round opens by default; later refresh never re-applies a default.
+function roundIsOpen(id, firstDefault) {
+  const o = roundsOpenMap();
+  if (Object.prototype.hasOwnProperty.call(o, id)) return !!o[id];
+  const open = o._init ? true : !!firstDefault;
+  o[id] = open; saveRoundsOpen(o); return open;
+}
+function markRoundsSeen() { const o = roundsOpenMap(); if (!o._init) { o._init = 1; saveRoundsOpen(o); } }
+function roundDetailsHTML(r, cardOpts, firstDefault, sitLabel) {
+  const n = r.matches.filter(m => m.status === 'final').length;
+  const open = roundIsOpen(r.id, firstDefault);
+  const sit = sitLabel === undefined ? sittingBox(r) : sittingBox(r, sitLabel);
+  return `<details class="card" data-rid="${esc(r.id)}"${open ? ' open' : ''}><summary><b>${esc(roundLabel(r))}</b> · ${n}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, cardOpts)).join('')}</div>${sit}</details>`;
+}
 const fmtAt = at => at ? new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 function snapText(m, sn) {
   if (!sn) return 'no score';
@@ -406,8 +431,10 @@ function render() {
   if (!S) return;
   if (app.contains(document.activeElement) && document.activeElement.matches('input:not([data-keep]),select') && route.view === 'admin' && tab === 'players') { pendingRender = true; return; }
   const snap = snapshotInputs();
+  const x = window.scrollX, y = window.scrollY, pin = pinScroll;
   if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && !S.ended) renderClaim(); else renderPlayer();
-  restoreInputs(snap); tickTimers();
+  restoreInputs(snap); tickTimers(); markRoundsSeen();
+  if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }
 let pendingRender = false;
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; render(); } }, 50));
@@ -466,7 +493,7 @@ function watchBanner() {
 }
 function watchRounds(done) {
   if (!done.length) return '';
-  return `<h2>Rounds</h2>` + done.map(r => `<details class="card"${r === done[0] ? ' open' : ''}><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { watch: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('');
+  return `<h2>Rounds</h2>` + done.map(r => roundDetailsHTML(r, { watch: true }, r === done[0], 'Sat out')).join('');
 }
 function renderWatch() {
   document.body.classList.add('watch');
@@ -482,7 +509,7 @@ function renderWatch() {
   const next = !u ? '' : nextPending(u)
     ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>`
     : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { watch: true })).join('')}</div>${sittingBox(u, 'Sitting next')}`;
-  app.innerHTML = `${watchBanner()}${podiumHTML()}${now}${next}<h2>Standings</h2><div class="card standings-watch">${standingsTable()}</div>${done.length ? `<h2>Earlier rounds</h2>${done.map(r => `<details class="card"><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { watch: true })).join('')}</div>${sittingBox(r)}</details>`).join('')}` : ''}`;
+  app.innerHTML = `${watchBanner()}${podiumHTML()}${now}${next}<h2>Standings</h2><div class="card standings-watch">${standingsTable()}</div>${done.length ? `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { watch: true }, false)).join('')}` : ''}`;
 }
 // ---------- SCORE MODAL
 function openScore(mid) {
@@ -594,7 +621,12 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-clear]'); if (c && confirm(S.ended ? 'Clear this score? The session has ended. Standings will update.' : 'Clear this score?')) act({ type: 'clearScore', matchId: c.dataset.clear });
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('scoretap')) { e.preventDefault(); openScore(e.target.dataset.score); } });
-document.addEventListener('toggle', e => { const d = e.target; if (d && d.classList && d.classList.contains('hist') && d.dataset.hid) { if (d.open) openHist.add(d.dataset.hid); else openHist.delete(d.dataset.hid); } }, true);
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!(d && d.classList)) return;
+  if (d.classList.contains('hist') && d.dataset.hid) { if (d.open) openHist.add(d.dataset.hid); else openHist.delete(d.dataset.hid); }
+  if (d.dataset.rid) rememberRoundOpen(d.dataset.rid, d.open);
+}, true);
 
 // ---------- ADMIN
 function renderAdmin() {
@@ -625,7 +657,7 @@ function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
     return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}</div>`
-      + (done.length ? `<h2>Rounds</h2>${done.map(r => `<details class="card" open><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: true, admin: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}` : '');
+      + (done.length ? `<h2>Rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, true, 'Sat out')).join('')}` : '');
   }
   const c = cur(), u = upc();
   let h = '';
@@ -661,7 +693,7 @@ function adminBoard() {
   const started = !!(c || S.rounds.some(r => r.status === 'done'));
   h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}</div>`;
   const done = S.rounds.filter(r => r.status === 'done').reverse();
-  if (done.length) h += `<h2>Earlier rounds</h2>${done.map(r => `<details class="card"><summary><b>${esc(roundLabel(r))}</b> · ${r.matches.filter(m => m.status === 'final').length}/${r.matches.length} scored</summary><div class="courts" style="margin-top:8px">${r.matches.map(m => courtCard(r, m, { scorable: true, admin: true })).join('')}</div>${sittingBox(r, 'Sat out')}</details>`).join('')}`;
+  if (done.length) h += `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, false, 'Sat out')).join('')}`;
   return h;
 }
 function swapUI(r) {

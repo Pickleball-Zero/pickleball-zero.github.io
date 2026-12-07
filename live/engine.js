@@ -70,14 +70,37 @@ function genRound(s, mode, fmtOverride) {
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
   const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
-  const res = S.generateRound({ players: active(s), teams: isSingles(s) ? [] : activeTeams(s), lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
-  if (!res.matches.length) throw new Error(res.notes.join(' ') || 'Not enough players or courts.');
+  const history = S.buildHistory(s);
+  // Game limit (players[].maxGames, e.g. from a Find a time answer): once a player has played that many games (regular and
+  // bonus matches; a best-of series is one game) they sit out like a checked-out player and everyone else is scheduled.
+  const { pool, capped } = gameLimitSplit(s, history);
+  const cappedIds = new Set(capped.map(p => p.id));
+  const capNote = capped.length ? 'At their game limit (sitting out): ' + capped.map(p => p.name + ' (max ' + p.maxGames + ')').join(', ') + '.' : null;
+  const capMsg = () => 'Not enough players left to play: ' + capped.length + (capped.length === 1 ? ' player has' : ' players have') + ' reached their game limit. Raise or clear a limit on the Players tab, check more players in, or end the session.';
+  if (capped.length && pool.length < 2) throw new Error(capMsg());
+  const teams = (isSingles(s) ? [] : activeTeams(s)).filter(t => !cappedIds.has(t[0]) && !cappedIds.has(t[1]));
+  const res = S.generateRound({ players: pool, teams, lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history, mode, standings: S.computeStandings(s), ladderRounds, inherit });
+  if (!res.matches.length) throw new Error(capped.length ? capMsg() : (res.notes.join(' ') || 'Not enough players or courts.'));
+  if (capped.length) { res.sitting = (res.sitting || []).filter(id => !cappedIds.has(id)).concat([...cappedIds]); res.notes = (res.notes || []).concat([capNote]); }
   const r = mkRound(s, mode, res);
   if (format) r.format = format;
   if (resultsDriven(format)) { r.provisional = true; r.basis = roundSig(cur(s)); }
   return r;
 }
 // Optional session date ("YYYY-MM-DD") and start time ("HH:MM", 24-hour), both local to the organizer.
+// Game limit: a whole number 1-50 or null (no limit). Players who joined from a poll answer carry it; the organizer can change it.
+function normMaxGames(v) {
+  if (v == null || v === '' || v === 'any') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : undefined;
+}
+const maxGamesOf = p => { const m = p ? normMaxGames(p.maxGames) : null; return m === undefined ? null : m; };
+// Splits the checked-in players into who can still be scheduled and who has reached their game limit.
+function gameLimitSplit(s, history) {
+  const h = history || S.buildHistory(s), pool = [], capped = [];
+  for (const p of active(s)) { const m = maxGamesOf(p); if (m != null && (h.played.get(p.id) || 0) >= m) capped.push(p); else pool.push(p); }
+  return { pool, capped };
+}
 function cleanDate(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && +m[1] >= 2000 && +m[1] <= 2100 ? m[0] : null; }
 function cleanTime(v) { const m = /^(\d{2}):(\d{2})$/.exec(String(v || '')); return m && +m[1] < 24 && +m[2] < 60 ? m[0] : null; }
 function hasPlayed(s, pid) { return s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(pid))); }
@@ -91,6 +114,8 @@ function regenUpcoming(s) {
   try { const r = genRound(s, s.nextMode || 'regular'); r.n = s.rounds.filter(x => x.status !== 'upcoming').length + 1; s.rounds.push(r); } catch (e) { s.lastNote = e.message; }
 }
 function upcomingStale(s, u) {
+  const capped = new Set(gameLimitSplit(s).capped.map(p => p.id));
+  if (u.type !== 'medal' && u.matches.some(m => [...m.t1, ...m.t2].some(id => capped.has(id)))) return true;
   const a = new Set(active(s).map(p => p.id));
   const courts = new Set(s.courts);
   return u.matches.some(m => [...m.t1, ...m.t2].some(id => !a.has(id)) || !courts.has(m.court)) || active(s).some(p => !u.sitting.includes(p.id) && !u.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
@@ -391,7 +416,7 @@ function leavePlayer(s, a, str) {
 }
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -436,6 +461,15 @@ function act(s, a, isAdmin) {
       }
       if (ch.length) s.log.push({ at: Date.now(), msg: p.name + ' rating: ' + ch.join(', ') + '.' });
       break;
+    }
+    case 'setMaxGames': {
+      // organizer sets (1-50) or clears (null) a player's game limit; the next unplayed round is rebuilt to respect it
+      const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
+      const v = normMaxGames(a.max); if (v === undefined) throw new Error('A game limit must be a whole number from 1 to 50 (or no limit).');
+      if ((p.maxGames == null ? null : p.maxGames) === v) break;
+      if (v == null) delete p.maxGames; else p.maxGames = v;
+      s.log.push({ at: Date.now(), msg: p.name + (v == null ? ': game limit cleared.' : ': game limit ' + v + '.') });
+      regenUpcoming(s); break;
     }
     case 'removePlayer': {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
@@ -978,6 +1012,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

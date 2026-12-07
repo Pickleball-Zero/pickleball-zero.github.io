@@ -37,6 +37,16 @@ Link weekly sessions into one league (home page → Leagues). The league has its
 
 /live/ needs migration `012_leagues.sql`.
 
+## Find a time (multi-phone)
+
+Ask a group which hours they are usually free (Sunday–Saturday, 8 AM–10 PM), see the best time on a heatmap, then create sessions from the poll (home page → Find a time). A poll needs a title. There is no public list of polls: it opens only from its link. The site never collects phone numbers or sends texts; the organizer copies the invite text and sends it.
+
+- **Game limit:** responders answer “How many games will you play?” (Any, 1, 2, 3 or 4). The organizer sees **max N** next to the name. Joining a session from the poll copies the limit onto that player, and the scheduler then sits them out once they have played that many games (regular and bonus matches; a best-of series counts as one game) in singles and doubles, in every format. The organizer can set, change or clear any player's limit on the Players tab (tap **max N**, or use the rating dialog). Players who join another way have no limit.
+- **Who's free (organizer only):** tap an hour on the heatmap, **Who's free then?** under Create a session, or **Who's free** on a session from the poll. A panel lists who is **free the whole time** and who is **free part of the time** (with their hours), each with their game limit and singles or doubles rating (NR if not rated). Length defaults to the best block (up to 4 hours) or 2 hours, and you can change it. **Copy list** copies a plain-text list.
+- **Your fit for a session:** each responder's session cards (home screen and the poll page) compare the session time with that device's own answer: **You're free then** (highlighted and listed first in Upcoming), **Partly in your hours** (with the overlapping hours), or a note that it is outside their hours (Join still works). No badge when they gave no hours or the time is outside 8 AM–10 PM. Sessions have no stored length, so a 2-hour block is used. This is worked out on the device, from its own saved hours only.
+
+/live/ needs migrations `014_polls.sql`, `016_poll_title_required.sql` and `019_poll_game_limit.sql`.
+
 ## Releasing
 
 Run `node tools/bump-version.js` before every push. It stamps a new build version into `version.json`, the pages and every script/style link, syncs the shared files into `live/`, and rebuilds `offline.html`. Open pages check `version.json` and show a tap-to-refresh bar when a newer build exists; it never reloads by itself. To show a short maintenance notice, run `node tools/bump-version.js --message "text"` (and `--clear-message` to remove it); you can also edit `version.json` directly and push, no code change needed.

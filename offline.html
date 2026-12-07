@@ -296,6 +296,29 @@ td.hasmedal{white-space:nowrap}
 #pollshare textarea,#pollcreate textarea{width:100%;font:inherit}
 .pans{padding:4px 0;border-bottom:1px solid var(--line)}
 .gametype{align-items:center;gap:8px;margin:6px 0}
+/* game limit + who's free (Find a time) */
+.pgrid button.pc.heat{cursor:pointer;padding:0;font-family:inherit;color:inherit;width:100%;min-width:0}
+.pgrid button.pc.heat:focus-visible{outline:3px solid var(--accent);outline-offset:1px;position:relative;z-index:1}
+.pgrid .pc.heat.fsel{box-shadow:inset 0 0 0 3px var(--ink)}
+.pgrid button.pc.heat.l3,.pgrid button.pc.heat.l4{color:#fff}
+.pmax{border:0;padding:0;margin:10px 0}.pmax legend{padding:0;margin-bottom:6px}.pmax .seg button{min-width:48px}
+.pill.maxg{background:transparent;border:1px solid var(--warn);color:var(--warn);font-size:12px;padding:0 7px;margin-left:5px;vertical-align:.08em;white-space:nowrap}
+button.pill.maxg{cursor:pointer;font-family:inherit;min-height:30px}
+.pill.maxg.reached{background:var(--warn);color:var(--card)}
+.pfree{margin:10px 0;padding:10px 12px;border:2px solid var(--brand);border-radius:12px;background:color-mix(in srgb,var(--brand) 6%,var(--card))}
+.pfree h3{margin:0;font-size:1.05em}.pfree h3:focus{outline:none}.pfree h4{margin:12px 0 4px}
+.pflist{list-style:none;margin:0;padding:0}
+.pflist li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.pflist li:last-child{border-bottom:0}
+.pfree textarea{width:100%;font:inherit;font-size:.9em}
+.maxbox .rchips{margin-top:8px}
+/* poll session cards: this responder's own availability for the session time */
+.minerow.fit-whole{background:color-mix(in srgb,var(--accent) 42%,var(--card));border:2px solid var(--brand);border-radius:12px;padding:10px;margin:6px 0;box-shadow:0 2px 8px color-mix(in srgb,var(--brand) 25%,transparent)}
+.minerow.fit-part{background:color-mix(in srgb,var(--accent) 14%,var(--card));border:1px dashed var(--brand);border-radius:12px;padding:8px 10px;margin:6px 0}
+.pill.fitwhole{background:var(--brand);color:var(--card);font-size:13px}
+.pill.fitpart{background:transparent;border:1px solid var(--brand);color:var(--ink);font-size:12px}
+.fithours{font-weight:700;color:var(--ink)}
+.fitnone{display:inline-block;margin-top:2px}
 .gametype .seg button[disabled]{opacity:.6;cursor:not-allowed}
 /* skill ratings */
 .rt{display:inline-block;margin-left:5px;padding:0 6px;min-width:2.1em;text-align:center;border-radius:8px;border:1px solid var(--brand);background:var(--chip);color:var(--ink);font:inherit;font-size:.72em;font-weight:800;line-height:1.5;vertical-align:.1em;white-space:nowrap}
@@ -1125,14 +1148,37 @@ function genRound(s, mode, fmtOverride) {
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
   const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
-  const res = S.generateRound({ players: active(s), teams: isSingles(s) ? [] : activeTeams(s), lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
-  if (!res.matches.length) throw new Error(res.notes.join(' ') || 'Not enough players or courts.');
+  const history = S.buildHistory(s);
+  // Game limit (players[].maxGames, e.g. from a Find a time answer): once a player has played that many games (regular and
+  // bonus matches; a best-of series is one game) they sit out like a checked-out player and everyone else is scheduled.
+  const { pool, capped } = gameLimitSplit(s, history);
+  const cappedIds = new Set(capped.map(p => p.id));
+  const capNote = capped.length ? 'At their game limit (sitting out): ' + capped.map(p => p.name + ' (max ' + p.maxGames + ')').join(', ') + '.' : null;
+  const capMsg = () => 'Not enough players left to play: ' + capped.length + (capped.length === 1 ? ' player has' : ' players have') + ' reached their game limit. Raise or clear a limit on the Players tab, check more players in, or end the session.';
+  if (capped.length && pool.length < 2) throw new Error(capMsg());
+  const teams = (isSingles(s) ? [] : activeTeams(s)).filter(t => !cappedIds.has(t[0]) && !cappedIds.has(t[1]));
+  const res = S.generateRound({ players: pool, teams, lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history, mode, standings: S.computeStandings(s), ladderRounds, inherit });
+  if (!res.matches.length) throw new Error(capped.length ? capMsg() : (res.notes.join(' ') || 'Not enough players or courts.'));
+  if (capped.length) { res.sitting = (res.sitting || []).filter(id => !cappedIds.has(id)).concat([...cappedIds]); res.notes = (res.notes || []).concat([capNote]); }
   const r = mkRound(s, mode, res);
   if (format) r.format = format;
   if (resultsDriven(format)) { r.provisional = true; r.basis = roundSig(cur(s)); }
   return r;
 }
 // Optional session date ("YYYY-MM-DD") and start time ("HH:MM", 24-hour), both local to the organizer.
+// Game limit: a whole number 1-50 or null (no limit). Players who joined from a poll answer carry it; the organizer can change it.
+function normMaxGames(v) {
+  if (v == null || v === '' || v === 'any') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : undefined;
+}
+const maxGamesOf = p => { const m = p ? normMaxGames(p.maxGames) : null; return m === undefined ? null : m; };
+// Splits the checked-in players into who can still be scheduled and who has reached their game limit.
+function gameLimitSplit(s, history) {
+  const h = history || S.buildHistory(s), pool = [], capped = [];
+  for (const p of active(s)) { const m = maxGamesOf(p); if (m != null && (h.played.get(p.id) || 0) >= m) capped.push(p); else pool.push(p); }
+  return { pool, capped };
+}
 function cleanDate(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && +m[1] >= 2000 && +m[1] <= 2100 ? m[0] : null; }
 function cleanTime(v) { const m = /^(\d{2}):(\d{2})$/.exec(String(v || '')); return m && +m[1] < 24 && +m[2] < 60 ? m[0] : null; }
 function hasPlayed(s, pid) { return s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(pid))); }
@@ -1146,6 +1192,8 @@ function regenUpcoming(s) {
   try { const r = genRound(s, s.nextMode || 'regular'); r.n = s.rounds.filter(x => x.status !== 'upcoming').length + 1; s.rounds.push(r); } catch (e) { s.lastNote = e.message; }
 }
 function upcomingStale(s, u) {
+  const capped = new Set(gameLimitSplit(s).capped.map(p => p.id));
+  if (u.type !== 'medal' && u.matches.some(m => [...m.t1, ...m.t2].some(id => capped.has(id)))) return true;
   const a = new Set(active(s).map(p => p.id));
   const courts = new Set(s.courts);
   return u.matches.some(m => [...m.t1, ...m.t2].some(id => !a.has(id)) || !courts.has(m.court)) || active(s).some(p => !u.sitting.includes(p.id) && !u.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
@@ -1446,7 +1494,7 @@ function leavePlayer(s, a, str) {
 }
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -1491,6 +1539,15 @@ function act(s, a, isAdmin) {
       }
       if (ch.length) s.log.push({ at: Date.now(), msg: p.name + ' rating: ' + ch.join(', ') + '.' });
       break;
+    }
+    case 'setMaxGames': {
+      // organizer sets (1-50) or clears (null) a player's game limit; the next unplayed round is rebuilt to respect it
+      const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
+      const v = normMaxGames(a.max); if (v === undefined) throw new Error('A game limit must be a whole number from 1 to 50 (or no limit).');
+      if ((p.maxGames == null ? null : p.maxGames) === v) break;
+      if (v == null) delete p.maxGames; else p.maxGames = v;
+      s.log.push({ at: Date.now(), msg: p.name + (v == null ? ': game limit cleared.' : ': game limit ' + v + '.') });
+      regenUpcoming(s); break;
     }
     case 'removePlayer': {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
@@ -2033,7 +2090,7 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2551,6 +2608,9 @@ const fmtRating = v => v == null ? 'NR' : v === 5.5 ? '5.5+' : String(Math.round
 const nrOf = v => { const x = window.PLEngine.normRating(v); return x === undefined ? null : x; };
 const ratingOf = (p, singles) => p ? nrOf(singles ? p.rs : p.rd) : null;
 const rtSpan = (v, label) => `<span class="rt${v == null ? ' nr' : ''}" aria-label="${label} rating ${v == null ? 'not rated' : fmtRating(v)}" title="${label} rating">${fmtRating(v)}</span>`;
+// Game limit (players[].maxGames, from a Find a time answer or set by the organizer): "max N" next to the name.
+const maxOf = p => window.PLEngine.maxGamesOf(p);
+const maxTag = id => { const m = maxOf(P(id)); return m == null ? '' : ` <span class="pill maxg" title="Game limit: at most ${m} ${m === 1 ? 'game' : 'games'}">max ${m}</span>`; };
 const rtg = id => { const sg = SINGLES(); return rtSpan(ratingOf(P(id), sg), sg ? 'Singles' : 'Doubles'); };
 // The ratings a player picked live on this device so they follow them to new sessions (alongside the last name used).
 const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr) }; };
@@ -2623,6 +2683,7 @@ function openRating(pid) {
   modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Skill rating"><h2 style="margin-top:0">${esc(p.name)} · skill level</h2>
     <p class="small muted">Self-reported DUPR-style level. NR = not rated.${(S.claimed || []).includes(pid) ? ' This player can also change it from their phone.' : ''}</p>${rpHTML('org')}
     <div id="rateerr" class="warnbox" hidden></div>
+    <div class="row small" id="ratemaxrow" style="margin-top:10px"><span class="grow">Game limit: <b>${maxOf(p) == null ? 'No limit' : 'max ' + maxOf(p)}</b></span><button type="button" class="btn sec sm" id="ratemax">${maxOf(p) == null ? 'Set a game limit' : 'Change'}</button></div>
     <div class="row" style="margin-top:12px"><button type="button" class="btn grow" id="rateok">Save</button><button type="button" class="btn bad" id="rateclear">Clear (NR)</button><button type="button" class="btn sec" id="ratecancel2">Cancel</button></div></div>`;
   const close = () => { modal.hidden = true; modal.innerHTML = ''; delete RPS.org; };
   rpBind(modal);
@@ -2630,6 +2691,29 @@ function openRating(pid) {
   const go = async a => { try { await act(a); close(); toast('Rating updated'); } catch (e) { const b = $('#rateerr'); b.hidden = false; b.textContent = e.message; } };
   $('#rateok').onclick = () => { if (rpErr('org')) { const b = $('#rateerr'); b.hidden = false; b.textContent = 'Use a number from 2.000 to 8.000, or pick a level.'; return; } go({ type: 'setRating', pid, dr: RPS.org.dr, sr: RPS.org.sr }); };
   $('#rateclear').onclick = () => go({ type: 'setRating', pid, dr: null, sr: null });
+  $('#ratemax').onclick = () => { close(); openMaxGames(pid); };
+}
+// Organizer: set, change or clear a player's game limit. The scheduler sits them out once they have played that many games.
+function openMaxGames(pid) {
+  const p = P(pid); if (!p || p.name === '?') return;
+  const cur0 = maxOf(p), g = window.PLScheduler.buildHistory(S).played.get(pid) || 0;
+  let pick = cur0;
+  const opts = [null, 1, 2, 3, 4, 5, 6, 7, 8]; if (cur0 != null && !opts.includes(cur0)) opts.push(cur0);
+  const modal = $('#modal'); modal.hidden = false;
+  modal.innerHTML = `<div class="sheet maxbox" role="dialog" aria-modal="true" aria-labelledby="maxh"><h2 style="margin-top:0" id="maxh">${esc(p.name)} · game limit</h2>
+    <p class="small muted">Played so far: <b>${g}</b> ${g === 1 ? 'game' : 'games'}. Once a player reaches the limit they sit out and everyone else gets the courts. ${p.via === 'poll' ? 'This player set it when answering the poll.' : ''}</p>
+    <div class="rchips" role="group" aria-label="Most games for ${esc(p.name)}">${opts.map(v => `<button type="button" class="rchip" data-mg="${v == null ? '' : v}" aria-pressed="${pick === v}">${v == null ? 'No limit' : v}</button>`).join('')}</div>
+    <div id="maxerr" class="warnbox" hidden></div>
+    <div class="row" style="margin-top:12px"><button type="button" class="btn grow" id="maxok">Save</button><button type="button" class="btn sec" id="maxcancel">Cancel</button></div></div>`;
+  const close = () => { modal.hidden = true; modal.innerHTML = ''; };
+  modal.querySelectorAll('[data-mg]').forEach(b => b.onclick = () => { pick = b.dataset.mg === '' ? null : +b.dataset.mg; modal.querySelectorAll('[data-mg]').forEach(x => x.setAttribute('aria-pressed', String((x.dataset.mg === '' ? null : +x.dataset.mg) === pick))); });
+  $('#maxcancel').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
+  $('#maxok').onclick = async () => {
+    if (pick === cur0) { close(); return; }
+    try { await act({ type: 'setMaxGames', pid, max: pick }); close(); toast(pick == null ? 'Game limit cleared' : 'Game limit: max ' + pick); }
+    catch (e) { const b = $('#maxerr'); b.hidden = false; b.textContent = e.message; }
+  };
+  const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
 window.PLRating = { RQ, fmtRating, profile, saveProfile, rpState, rpHTML, rpBind, rpErr, RPS };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
@@ -2743,7 +2827,7 @@ function courtCard(r, m, opts = {}) {
 }
 function sittingBox(r, label = 'Sitting out / sub') {
   if (!r.sitting || !r.sitting.length) return '';
-  return `<div class="sitting">🪑 ${label}: ${r.sitting.map(id => nm(id) + ' ' + rtg(id)).join(', ')}</div>`;
+  return `<div class="sitting">🪑 ${label}: ${r.sitting.map(id => nm(id) + ' ' + rtg(id) + maxTag(id)).join(', ')}</div>`;
 }
 function timerHTML(r) {
   if (!r || !r.startedAt) return '';
@@ -3113,6 +3197,9 @@ function adminPlayers() {
   <p class="small muted">Tap <b>In/Out</b> for late arrivals and no-shows (the next round updates automatically). If someone leaves for the rest of the session, use <b>Leave</b> — optionally with a replacement who takes their remaining games. That is different from <b>Sub / swap</b> on the Board, which is a one-game fill-in. Games/Sat columns help you spot fairness gaps${playedRounds ? ` (${playedRounds} rounds so far)` : ''}.${REMOTE ? ' <b>Claimed</b> means a phone picked that name on the player link; <b>Release</b> frees the name if someone picked the wrong one or changed phones.' : ''}</p><div class="plist">`;
   const maxG = Math.max(0, ...gps), minG = Math.min(...gps.length ? gps : [0]);
   const played = new Set(ps.filter(p => window.PLEngine.hasPlayed(S, p.id)).map(p => p.id));
+  const hist = window.PLScheduler.buildHistory(S); // same game count the scheduler uses for game limits
+  const maxBtn = p => { const m = maxOf(p); if (m == null) return ''; const g = hist.played.get(p.id) || 0, done = g >= m;
+    return `<button type="button" class="pill maxg${done ? ' reached' : ''}" data-maxg="${p.id}" aria-label="Game limit for ${esc(p.name)}: max ${m}, played ${g}${done ? ', limit reached' : ''}. Tap to change." title="Game limit: played ${g} of ${m}. Tap to change.">max ${m}${done ? ' ✓' : ''}</button>`; };
   for (const p of ps.sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name))) {
     const s = st.get(p.id) || { gp: 0, sits: 0 }, t = teamOf(p.id);
     const low = p.active && maxG - s.gp >= 2;
@@ -3125,7 +3212,7 @@ function adminPlayers() {
     const claimTag = !REMOTE ? '' : claimed.has(p.id)
       ? `<span class="pill claimed" data-claimstate="${p.id}">📱 Claimed</span><button class="btn sec sm" data-release="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`
       : `<span class="pill unclaimed" data-claimstate="${p.id}">Unclaimed</span>`;
-    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}<button type="button" class="rt ratebtn${ratingOf(p, SINGLES()) == null ? ' nr' : ''}" data-rate="${p.id}" aria-label="${SINGLES() ? 'Singles' : 'Doubles'} rating ${fmtRating(ratingOf(p, SINGLES()))} for ${esc(p.name)}. Tap to change." title="${SINGLES() ? 'Singles' : 'Doubles'} rating. Tap to change.">${fmtRating(ratingOf(p, SINGLES()))}</button>${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
+    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}<button type="button" class="rt ratebtn${ratingOf(p, SINGLES()) == null ? ' nr' : ''}" data-rate="${p.id}" aria-label="${SINGLES() ? 'Singles' : 'Doubles'} rating ${fmtRating(ratingOf(p, SINGLES()))} for ${esc(p.name)}. Tap to change." title="${SINGLES() ? 'Singles' : 'Doubles'} rating. Tap to change.">${fmtRating(ratingOf(p, SINGLES()))}</button>${maxBtn(p)}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
@@ -3315,6 +3402,7 @@ function bindAdmin() {
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
   app.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => openRating(b.dataset.rate));
+  app.querySelectorAll('[data-maxg]').forEach(b => b.onclick = () => openMaxGames(b.dataset.maxg));
   app.querySelectorAll('[data-release]').forEach(b => b.onclick = () => releaseClaim(b.dataset.release));
   const rg = $('#regenpc'); if (rg) rg.onclick = () => { if (confirm('Make a new player link? The current player link and QR stop working right away. Players who already picked their name keep it once they open the new link.')) ensurePlayerCode(true); };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -3564,10 +3652,11 @@ function homeListHTML() {
   const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
   if (!mine.length && !extra.length) return '';
   const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(s), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
-    .concat(extra.map(x => ({ b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) })));
+    .concat(extra.map(x => { const f = window.PLPollUI.fitOf ? window.PLPollUI.fitOf(pollHelpers(), x) : null; return { b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, fit: f && f.state === 'whole' ? 0 : 1, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) }; }));
   const key = x => (x.s.date || '') + ' ' + (x.s.time || '');
   const cur = items.filter(x => x.b === 'current').sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
-  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0);
+  // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time.
+  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0));
   const prev = items.filter(x => x.b === 'previous').sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0));
   const sec = (id, cls, title, list) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${list.map(x => x.html()).join('')}</section>` : '';
   return `<div id="minelist">${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming Sessions', up)}${sec('home-previous', 'card', 'Previous Sessions', prev)}

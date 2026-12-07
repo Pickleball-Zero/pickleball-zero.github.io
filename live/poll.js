@@ -4,6 +4,9 @@
 // and can join it with one tap (the server registers the name this device answered with). Invite-only: there is no list of
 // polls anywhere; a poll opens only from its link or from this device's own list. The site never sends texts: the
 // organizer copies ready-made invite text and sends it from their own phone.
+// Responders can also set a game limit ("How many games will you play?": Any, 1-4); it follows them into a session they
+// join from the poll, where the scheduler sits them out once they have played that many. The organizer can tap any hour on
+// the heatmap (or the session time) to see who is free the whole time and who only part of it, and copy that list.
 (function () {
 'use strict';
 const ID = '[a-f0-9]{32}';
@@ -12,6 +15,9 @@ const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const H0 = 8, NH = 14; // hours 8 AM … 9 PM start (last slot ends 10 PM); slot = day * 14 + (hour - 8)
 const rpc = (fn, args) => window.PLRemote.rpc(fn, args);
 let psGT = 'doubles', h = null, P = null, R = null, pollT = null, lastSig = '', dirty = false, sel = new Set(), busy = false, lastInvite = null;
+// maxSel: this responder's game limit (null = Any). fsel: the organizer's open "Who's free" panel {day, start (minutes), len (hours), src, date}.
+let maxSel = null, fsel = null;
+const C = () => window.PLPollCalc;
 
 function match() {
   const hs = (location.hash || '').replace(/^#/, ''); const i = hs.indexOf('?');
@@ -49,6 +55,17 @@ function forget(id) {
   try { localStorage.removeItem('pz-pkey-' + id); localStorage.removeItem('pz-presp-' + id); } catch (e) { }
 }
 const resp = id => h.LS.get('pz-presp-' + id, null);
+// This device's own answer hours are kept with its token (pz-presp-<id>.slots) so session cards can show "You're free then".
+function saveMySlots(id, slots) { const r = resp(id); if (r && r.token) h.LS.set('pz-presp-' + id, Object.assign({}, r, { slots: (slots || []).slice() })); }
+// The responder's fit for a session (see PLPollCalc.fitFor); sessions have no stored length, so the 2-hour default applies.
+function fitOf(pollId, s, slots) { const sl = slots || (resp(pollId) || {}).slots; return window.PLPollCalc ? window.PLPollCalc.fitFor(sl, s.date, s.time, s.len) : null; }
+function fitBadge(f) {
+  if (!f) return '';
+  if (f.state === 'whole') return `<span class="pill fitwhole" data-fit="whole">You’re free then</span>`;
+  if (f.state === 'part') return `<span class="pill fitpart" data-fit="part">Partly in your hours</span> <span class="small fithours">${h.esc(window.PLPollCalc.hoursText(f.hours))}</span>`;
+  return `<br><span class="small muted fitnone" data-fit="none">Outside your available hours. You can still join if you free up time.</span>`;
+}
+const fitCls = f => f && f.state !== 'none' ? ' fit-' + f.state : '';
 
 // ---------- best block: at least 2 consecutive hours on one day with the most people free for the whole block
 function bestBlock(list, minLen) {
@@ -61,7 +78,7 @@ function bestBlock(list, minLen) {
       const len = e - s + 1;
       if (len < minLen || !set.length) continue;
       if (!best || set.length > best.people.length || (set.length === best.people.length && len > best.len)) {
-        best = { day: d, start: s, len, people: set.map(r => r.name) };
+        best = { day: d, start: s, len, people: set.map(r => r.name), recs: set.slice() };
       }
     }
   }
@@ -101,7 +118,8 @@ function sessionRow(helpers, x) {
   h = helpers || h;
   const when = x.date ? h.fmtWhen(x.date, x.time, true) : '';
   const canJoin = !x.ended && x.regOpen !== false;
-  return `<div class="row minerow pollsessrow" data-sid="${h.esc(x.sid)}" data-role="invite"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span><br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span></span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
+  const f = x.ended ? null : fitOf(x.poll, x);
+  return `<div class="row minerow pollsessrow${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-fitstate="${f ? f.state : ''}"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span>${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
 async function join(pid, sid, btn) {
   const r0 = resp(pid); if (!r0 || !r0.token) { h.toast('Answer the poll on this device first.'); return; }
@@ -177,7 +195,8 @@ function gridHTML(mode, c, best, max) {
       if (mode === 'heat') {
         const n = c[s]; const inBest = best && best.day === d && k >= best.start && k < best.start + best.len;
         const lvl = n && max ? Math.max(1, Math.round((n / max) * 4)) : 0;
-        t += `<div class="pc heat l${lvl}${inBest ? ' best' : ''}" data-slot="${s}" title="${slotLabel(s)}: ${n} free">${n || ''}</div>`;
+        const inSel = fsel && fsel.day === d && fhours().includes(k);
+        t += `<button type="button" class="pc heat l${lvl}${inBest ? ' best' : ''}${inSel ? ' fsel' : ''}" data-slot="${s}" title="${slotLabel(s)}: ${n} free. Tap to see who." aria-label="${DAYS_LONG[d]} ${hourLabel(H0 + k)}: ${n} free. Show who is free." aria-pressed="${!!inSel}">${n || ''}</button>`;
       } else {
         t += `<div class="pc${sel.has(s) ? ' on' : ''}" data-slot="${s}" role="gridcell" aria-selected="${sel.has(s)}" aria-label="${DAYS_LONG[d]} ${hourLabel(H0 + k)}"></div>`;
       }
@@ -202,7 +221,7 @@ function bindGrid() {
 function countLine() { const el = h.$('#pcount'); if (el) el.textContent = sel.size ? sel.size + (sel.size === 1 ? ' hour' : ' hours') + ' marked' : 'No hours marked yet'; }
 
 // ---------- pages
-function stop() { clearInterval(pollT); pollT = null; P = null; R = null; lastSig = ''; dirty = false; sel = new Set(); lastInvite = null; }
+function stop() { clearInterval(pollT); pollT = null; P = null; R = null; lastSig = ''; dirty = false; sel = new Set(); lastInvite = null; maxSel = null; fsel = null; }
 async function boot(helpers) {
   h = helpers; stop(); R = match(); if (!R) return;
   document.body.classList.remove('tv', 'watch');
@@ -224,7 +243,7 @@ async function bootResponder() {
   if (!j || j.deleted || j.error) { if (j && j.deleted) forget(r0.id); h.setHeader(''); h.app.innerHTML = goneHTML(j); return; }
   P = j; h.setHeader(titleOf(j.name));
   if (tok && !j.me) h.LS.set('pz-presp-' + R.id, null);
-  if (j.me) { remember(R.id, null, j.name, 'responder'); sel = new Set(j.me.slots || []); }
+  if (j.me) { remember(R.id, null, j.name, 'responder'); sel = new Set(j.me.slots || []); maxSel = C().normMax(j.me.max); saveMySlots(R.id, j.me.slots); }
   renderResponder();
 }
 function renderResponder() {
@@ -232,29 +251,47 @@ function renderResponder() {
   if (window.PLRating) window.PLRating.rpState('poll', window.PLRating.profile());
   const nameV = me ? me.name : (h.LS.get('pz-last-name', '') || '');
   const sess = (j.sessions || []).filter(s => s.status === 'ok');
-  const upcoming = sess.filter(s => h.sessionBucket(s) !== 'previous');
+  const fr = s => { const f = me && !s.ended ? fitOf(R.id, s, me.slots) : null; return f && f.state === 'whole' ? 0 : 1; };
+  const upcoming = sess.filter(s => h.sessionBucket(s) !== 'previous').map((s, i) => [s, i]).sort((a, b) => (fr(a[0]) - fr(b[0])) || (a[1] - b[1])).map(x => x[0]);
   h.app.innerHTML = `<div class="card" id="pollresp"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
   <p>Tap the hours you’re <b>usually free</b> to play. Drag to mark several at once. ${me ? 'You can change your answer anytime on this device.' : ''}</p>
   <label>Your name <input id="pname" data-keep="pname" maxlength="30" value="${h.esc(nameV)}" autocomplete="name" placeholder="First name and last initial"></label>
   <div class="pgrid-wrap">${gridHTML('pick')}</div>
+  ${maxHTML()}
   <div class="row"><span class="small muted grow" id="pcount"></span><button type="button" class="btn sec sm" id="pclear">Clear</button></div>
   <div class="row"><button class="btn grow" id="psave">${me ? 'Update my answer' : 'Send my hours'}</button></div>
   <p class="small muted">${j.responses} ${j.responses === 1 ? 'person has' : 'people have'} answered. Only the organizer sees everyone’s hours. Your answer is kept on this device so you can edit it.</p></div>
   <div class="card" id="pollrating"><h2 style="margin-top:0">Your skill level <span class="small muted">(optional)</span></h2>
-  <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device and sent with your name when you join a session.</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}</div>
+  <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}</div>
   ${me ? `<div class="card" id="pollsess"><h2 style="margin-top:0">Sessions from this poll</h2>${upcoming.length ? upcoming.map(s => respSessRow(s)).join('') : '<p class="small muted">No sessions yet. When the organizer picks a time, it shows up here and on your home screen.</p>'}</div>` : ''}`;
-  countLine(); bindGrid();
+  countLine(); bindGrid(); bindMax();
   if (window.PLRating) window.PLRating.rpBind(h.app, st => { if (!window.PLRating.rpErr('poll')) window.PLRating.saveProfile(st.dr, st.sr); });
   h.$('#pclear').onclick = () => { sel = new Set(); dirty = true; renderResponderKeepName(); };
   h.$('#psave').onclick = saveResponse;
   h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; });
+}
+// "How many games will you play?" Any (default) or 1-4. Saved with the answer; the organizer sees "max N" next to the name.
+const MAX_OPTS = [[null, 'Any'], [1, '1'], [2, '2'], [3, '3'], [4, '4']];
+function maxHTML() {
+  return `<fieldset class="pmax" id="pmax"><legend><b>How many games will you play?</b></legend>
+  <div class="seg" role="group" aria-label="How many games will you play?">${MAX_OPTS.map(([v, l]) => `<button type="button" data-pmax="${v == null ? '' : v}" aria-pressed="${maxSel === v}">${l}</button>`).join('')}</div>
+  <p class="small muted" id="pmaxhint">${maxHint()}</p></fieldset>`;
+}
+const maxHint = () => maxSel == null ? 'Any = play as many games as the organizer schedules.' : `You’ll sit out once you’ve played ${maxSel} ${maxSel === 1 ? 'game' : 'games'}, so others get your spot.`;
+function bindMax() {
+  h.app.querySelectorAll('[data-pmax]').forEach(b => b.onclick = () => {
+    maxSel = b.dataset.pmax === '' ? null : +b.dataset.pmax; dirty = true;
+    h.app.querySelectorAll('[data-pmax]').forEach(x => x.setAttribute('aria-pressed', String((x.dataset.pmax === '' ? null : +x.dataset.pmax) === maxSel)));
+    const hint = h.$('#pmaxhint'); if (hint) hint.textContent = maxHint();
+  });
 }
 function renderResponderKeepName() { const v = h.$('#pname') ? h.$('#pname').value : null; renderResponder(); if (v != null) h.$('#pname').value = v; }
 function respSessRow(s) {
   const joined = !!h.LS.get('pz-ptok-' + s.sid, null);
   const pc = s.pcode || h.LS.get('pz-pcode-' + s.sid, null);
   const open = joined && pc ? `<a class="btn sm" href="${h.sl(s.sid, 'p/' + pc)}">Open</a>` : (!s.ended && s.regOpen !== false ? `<button class="btn sm" data-pjoin="${h.esc(s.sid)}">Join</button>` : '');
-  return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow"><b>${h.esc(s.name)}</b><br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span></span><span class="mineacts">${open}<a class="btn sec sm" href="${h.sl(s.sid)}">Spectator view</a></span></div>`;
+  const f = s.ended ? null : fitOf(R.id, s, P && P.me ? P.me.slots : null);
+  return `<div class="row minerow${fitCls(f)}" data-psid="${h.esc(s.sid)}" data-fitstate="${f ? f.state : ''}"><span class="grow"><b>${h.esc(s.name)}</b>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span>${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${open}<a class="btn sec sm" href="${h.sl(s.sid)}">Spectator view</a></span></div>`;
 }
 async function saveResponse() {
   const b = h.$('#psave'); const name = h.cleanName(h.$('#pname').value, 30);
@@ -264,9 +301,14 @@ async function saveResponse() {
   b.disabled = true;
   try {
     let j;
-    try { j = await rpc('pl_poll_respond', { p_id: R.id, p_token: r0 ? r0.token : null, p_name: name, p_slots: [...sel].sort((x, y) => x - y) }); }
-    catch (e) { if (e && e.data && e.data.code === 'token') { h.LS.set('pz-presp-' + R.id, null); j = await rpc('pl_poll_respond', { p_id: R.id, p_token: null, p_name: name, p_slots: [...sel] }); } else throw e; }
+    // p_v: 1 = this client sends the game limit and ratings (null = Any / NR); older clients leave them as stored.
+    const pr = (window.PLRating && window.PLRating.profile()) || {};
+    const extra = { p_max: maxSel, p_dr: pr.dr == null ? null : pr.dr, p_sr: pr.sr == null ? null : pr.sr, p_v: 1 };
+    const slots = [...sel].sort((x, y) => x - y);
+    try { j = await rpc('pl_poll_respond', Object.assign({ p_id: R.id, p_token: r0 ? r0.token : null, p_name: name, p_slots: slots }, extra)); }
+    catch (e) { if (e && e.data && e.data.code === 'token') { h.LS.set('pz-presp-' + R.id, null); j = await rpc('pl_poll_respond', Object.assign({ p_id: R.id, p_token: null, p_name: name, p_slots: slots }, extra)); } else throw e; }
     if (j.token) h.LS.set('pz-presp-' + R.id, { rid: j.rid, token: j.token });
+    saveMySlots(R.id, slots);
     h.LS.set('pz-last-name', j.name);
     remember(R.id, null, P.name, 'responder'); dirty = false;
     h.toast(j.updated ? 'Answer updated' : 'Thanks! Your hours were sent.', 2600);
@@ -299,9 +341,66 @@ function bestText(best, min) {
   if (!best) return `<p class="muted" id="pbest">No 2-hour block works for anyone yet. Share the link and check back.</p>`;
   const met = best.people.length >= min;
   return `<div id="pbest" class="pbest"><b>Best time:</b> ${DAYS_LONG[best.day]} ${hourLabel(H0 + best.start)}–${hourLabel(H0 + best.start + best.len)} · <b>${best.people.length}</b> ${best.people.length === 1 ? 'person' : 'people'} free the whole time
-  <span class="pill ${met ? 'tmet' : 'tmiss'}" id="ptarget">${met ? 'Target met' : 'Below target'} (${best.people.length}/${min})</span><br><span class="small" id="pbestnames">${best.people.map(h.esc).join(', ')}</span></div>`;
+  <span class="pill ${met ? 'tmet' : 'tmiss'}" id="ptarget">${met ? 'Target met' : 'Below target'} (${best.people.length}/${min})</span><br><span class="small" id="pbestnames">${best.recs.map(r => h.esc(r.name) + maxBadge(r)).join(', ')}</span></div>`;
+}
+// ---------- organizer: badges and the "Who's free" panel
+const maxBadge = r => { const m = C().normMax(r && r.max); return m == null ? '' : ` <span class="pill maxg" title="Game limit: plays at most ${m} ${m === 1 ? 'game' : 'games'}">max ${m}</span>`; };
+function rateBadge(r) {
+  const v = C().ratingOf(r || {}, psGT), lab = psGT === 'singles' ? 'Singles' : 'Doubles';
+  return ` <span class="rt${v === 'NR' ? ' nr' : ''}" title="${lab} rating" aria-label="${lab} rating ${v === 'NR' ? 'not rated' : v}">${v}</span>`;
+}
+const fhours = () => fsel ? C().blockHours(fsel.start, fsel.len) : [];
+function defLen() { const b = P ? bestBlock(P.list || [], 2) : null; return b ? Math.min(b.len, 4) : 2; }
+function dateLabel(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); if (!m) return null; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }); }
+function freeData() {
+  const c = C(), res = c.freeAt(P.list || [], fsel.day, fsel.start, fsel.len);
+  const when = c.whenText(fsel.day, fsel.start, fsel.len, fsel.date ? dateLabel(fsel.date) : null);
+  return { res, when, text: c.copyText(titleOf(P.name), when, res, psGT) };
+}
+function freeHTML() {
+  if (!fsel) return '';
+  const c = C(), { res, when, text } = freeData();
+  const src = fsel.src === 'create' ? 'Date and time picked in “Create a session”' : fsel.src === 'session' ? 'Time of ' + h.esc(fsel.name || 'the session') : 'Hour tapped on the heatmap';
+  const lens = [1, 2, 3, 4]; if (!lens.includes(fsel.len)) lens.push(fsel.len);
+  const out = fsel.start < H0 * 60 || fsel.start + fsel.len * 60 > (H0 + NH) * 60;
+  const row = (r, hs) => `<li class="pfr"><span class="pfn"><b>${h.esc(r.name)}</b>${maxBadge(r)}${rateBadge(r)}</span>${hs ? `<span class="small muted pfh">${h.esc(c.hoursText(hs))}</span>` : ''}</li>`;
+  return `<section id="pfree" class="pfree" role="region" aria-labelledby="pfreeh">
+  <div class="row pfhead"><h3 id="pfreeh" class="grow" tabindex="-1">Who’s free: ${h.esc(when)}</h3><button type="button" class="btn sec sm" id="pfreeclose" aria-label="Close who’s free">Close</button></div>
+  <p class="small muted" id="pfreesrc">${src}. ${res.whole.length} free the whole time · ${res.part.length} part of the time.</p>
+  ${!res.hours.length ? '<div class="warnbox small" id="pfreeout">This time is outside the poll’s hours (8 AM–10 PM), so nobody was asked about it.</div>' : out ? '<p class="small muted" id="pfreeout">Only the hours between 8 AM and 10 PM were asked in the poll.</p>' : ''}
+  <div class="row"><label>Length <select id="pfreelen" aria-label="Length of the time block">${lens.map(n => `<option value="${n}"${n === fsel.len ? ' selected' : ''}>${n} ${n === 1 ? 'hour' : 'hours'}</option>`).join('')}</select></label><button type="button" class="btn sm" id="pfreecopy">Copy list</button></div>
+  <h4>Free the whole time <span class="pill" id="pfwholen">${res.whole.length}</span></h4>
+  <ul class="pflist" id="pfwhole">${res.whole.map(r => row(r)).join('') || '<li class="small muted">Nobody is free for all of it.</li>'}</ul>
+  <h4>Free part of the time <span class="pill" id="pfpartn">${res.part.length}</span></h4>
+  <ul class="pflist" id="pfpart">${res.part.map(x => row(x.r, x.hours)).join('') || '<li class="small muted">Nobody.</li>'}</ul>
+  <details id="pfreetextbox"><summary class="small">Show the list as text</summary><textarea id="pfreetext" rows="6" readonly aria-label="Who’s free, as text">${h.esc(text)}</textarea></details>
+  <p class="small muted">Names only: the site never collects phone numbers. Reach people the same way you sent the poll.</p></section>`;
+}
+function refreshFree(focus) {
+  const w = h.$('#pfreewrap'); if (!w || !P) return;
+  w.innerHTML = freeHTML(); bindFree();
+  const hs = fhours();
+  h.app.querySelectorAll('#pheat .pc.heat').forEach(el => { const s = +el.dataset.slot, on = !!fsel && Math.floor(s / NH) === fsel.day && hs.includes(s % NH); el.classList.toggle('fsel', on); el.setAttribute('aria-pressed', String(on)); });
+  if (focus && fsel) { const hh = h.$('#pfreeh'); if (hh) { try { hh.focus({ preventScroll: true }); } catch (e) { hh.focus(); } try { w.scrollIntoView({ block: 'nearest' }); } catch (e) { } } }
+}
+function openFree(o) { fsel = Object.assign({ len: fsel ? fsel.len : defLen(), date: null, name: null }, o); refreshFree(true); }
+function fromCreate(quiet) {
+  const d = (h.$('#psdate') || {}).value, tm = (h.$('#pstime') || {}).value;
+  const day = C().dayOfDate(d), start = C().minOfTime(tm);
+  if (day == null || start == null) { if (!quiet) h.toast('Pick a date and start time first.'); return; }
+  if (quiet) { Object.assign(fsel, { day, start, date: d, src: 'create' }); refreshFree(false); } else openFree({ day, start, date: d, src: 'create' });
+}
+function bindFree() {
+  const cl = h.$('#pfreeclose'); if (cl) cl.onclick = () => { fsel = null; refreshFree(false); const g = h.$('#pheat .pc.heat'); if (g) g.focus(); };
+  const ln = h.$('#pfreelen'); if (ln) ln.onchange = () => { fsel.len = +ln.value || 2; refreshFree(false); const l2 = h.$('#pfreelen'); if (l2) l2.focus(); };
+  const cp = h.$('#pfreecopy'); if (cp) cp.onclick = () => {
+    const text = freeData().text;
+    const fallback = () => { const d = h.$('#pfreetextbox'); if (d) d.open = true; const ta = h.$('#pfreetext'); if (ta) { ta.focus(); ta.select(); } h.toast('Select the text below and copy it.', 4000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => h.toast('List copied', 2400), fallback); else fallback();
+  };
 }
 function renderAdmin() {
+  const keep = h.$('#psname') && R && P && h.$('#pollcreate') ? { n: h.$('#psname').value, d: h.$('#psdate').value, t: h.$('#pstime').value, f: h.$('#psfmt').value } : null;
   const j = P; const list = j.list || []; const c = counts(list); const max = Math.max(0, ...c);
   const best = bestBlock(list, 2); const min = j.minPlayers || 4;
   const link = abs(pl(j.id));
@@ -321,17 +420,25 @@ function renderAdmin() {
   <div class="row"><label>Target players <input type="number" id="pmin" min="2" max="64" value="${min}" style="width:5em"></label><button class="btn sec sm" id="pminsave">Save target</button></div>
   ${bestText(best, min)}
   <div class="pgrid-wrap">${gridHTML('heat', c, best, max)}</div>
-  <p class="small muted"><span class="pc-key best"></span> best block · darker = more people free. Numbers are how many people are free that hour.</p>
-  ${list.length ? `<details id="plist"><summary>Answers (${list.length})</summary>${list.map(r => `<div class="row pans" data-rid="${h.esc(r.rid)}"><span class="grow"><b>${h.esc(r.name)}</b> <span class="small muted">${(r.slots || []).length} h</span></span><button class="btn sec sm" data-prm="${h.esc(r.rid)}" aria-label="Remove ${h.esc(r.name)}">Remove</button></div>`).join('')}</details>` : ''}</div>
+  <p class="small muted"><span class="pc-key best"></span> best block · darker = more people free. Numbers are how many people are free that hour. <b>Tap an hour</b> to see who’s free then.</p>
+  <div id="pfreewrap">${freeHTML()}</div>
+  ${list.length ? `<details id="plist"><summary>Answers (${list.length})</summary>${list.map(r => `<div class="row pans" data-rid="${h.esc(r.rid)}"><span class="grow"><b>${h.esc(r.name)}</b>${maxBadge(r)}${rateBadge(r)} <span class="small muted">${(r.slots || []).length} h</span></span><button class="btn sec sm" data-prm="${h.esc(r.rid)}" aria-label="Remove ${h.esc(r.name)}">Remove</button></div>`).join('')}</details>` : ''}</div>
   <div class="card" id="pollcreate"><h2 style="margin-top:0">Create a session</h2><p class="small muted">Pick a date and start time (the best time is filled in). Everyone who answered sees it on their home screen and can join with one tap.</p>
   <label>Session name <input id="psname" maxlength="40" value="${isUntitled(j.name) ? '' : h.esc(j.name.slice(0, 40))}"></label>
   <div class="row"><label class="grow">Date <input type="date" id="psdate" value="${dDef}"></label><label class="grow">Start time <input type="time" id="pstime" step="900" value="${tDef}"></label></div>
+  <div class="row"><button type="button" class="btn sec sm" id="psfree">Who’s free then?</button></div>
   <div class="row gametype" id="psgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-psgt="doubles" aria-pressed="${psGT !== 'singles'}">Doubles</button><button type="button" data-psgt="singles" aria-pressed="${psGT === 'singles'}">Singles</button></div></div>
   <label>Format <select id="psfmt">${fmtOpt.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
   <div class="row"><button class="btn grow" id="pscreate">Create session</button></div>
   ${lastInvite ? `<div id="psinvitebox"><label>Session invite text <textarea id="psinvite" rows="3" readonly>${h.esc(lastInvite)}</textarea></label><div class="row"><button class="btn sm" id="pcopysinvite">Copy session invite</button></div></div>` : ''}</div>
   <div class="card" id="pollsessions"><h2 style="margin-top:0">Sessions from this poll</h2>${sess.length ? sess.map(s => adminSessRow(s)).join('') : '<p class="small muted">None yet.</p>'}</div>
   <div class="card"><h2 style="margin-top:0">Delete poll</h2><p class="small muted">Removes the poll and everyone’s answers. Sessions created from it are not deleted.</p><button class="btn bad sm" id="pdel">Delete poll</button></div>`;
+  if (keep) { h.$('#psname').value = keep.n; h.$('#psdate').value = keep.d; h.$('#pstime').value = keep.t; if ([...h.$('#psfmt').options].some(o => o.value === keep.f)) h.$('#psfmt').value = keep.f; }
+  h.app.querySelectorAll('#pheat .pc.heat').forEach(el => el.onclick = () => { const s = +el.dataset.slot; openFree({ day: Math.floor(s / NH), start: (H0 + s % NH) * 60, src: 'cell' }); });
+  h.$('#psfree').onclick = () => fromCreate(false);
+  ['#psdate', '#pstime'].forEach(q => h.$(q).addEventListener('change', () => { if (fsel && fsel.src === 'create') fromCreate(true); }));
+  h.app.querySelectorAll('[data-psfree]').forEach(b => b.onclick = () => { const s = sess.find(x => x.sid === b.dataset.psfree); if (!s) return; openFree({ day: C().dayOfDate(s.date), start: C().minOfTime(s.time), date: s.date, name: s.name, src: 'session' }); });
+  bindFree();
   h.$('#pcopyinvite').onclick = () => h.copy(invite);
   h.$('#pcopylink').onclick = () => h.copy(link);
   h.$('#pcopyorg').onclick = () => h.copy(abs(pl(j.id, R.key)), true);
@@ -359,7 +466,7 @@ function renderAdmin() {
   });
   h.app.querySelectorAll('[data-psinv]').forEach(b => b.onclick = () => { const s = sess.find(x => x.sid === b.dataset.psinv); if (s) h.copy(sessionInvite(s.name, s.date, s.time, s.sid, s.pcode)); });
   h.$('#pscreate').onclick = createSession;
-  h.app.querySelectorAll('[data-psgt]').forEach(b => b.onclick = () => { const keep = { n: h.$('#psname').value, d: h.$('#psdate').value, t: h.$('#pstime').value }; psGT = b.dataset.psgt; renderAdmin(); h.$('#psname').value = keep.n; h.$('#psdate').value = keep.d; h.$('#pstime').value = keep.t; });
+  h.app.querySelectorAll('[data-psgt]').forEach(b => b.onclick = () => { psGT = b.dataset.psgt; renderAdmin(); const nb = h.$(`[data-psgt="${psGT}"]`); if (nb) nb.focus(); });
   h.$('#pdel').onclick = async () => {
     if (!confirm('Delete “' + titleOf(j.name) + '” and all answers? Sessions created from it stay.')) return;
     try { await rpc('pl_delete_poll', { p_id: R.id, p_key: R.key }); forget(R.id); h.toast('Poll deleted'); location.hash = ''; } catch (e) { h.toast(e.message, 5000); }
@@ -368,7 +475,7 @@ function renderAdmin() {
 function adminSessRow(s) {
   const mine = h.LS.get('pz-mine', []).find(x => x.id === s.sid && x.key);
   if (s.status !== 'ok') return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow minerow-gone">Session removed</span><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></div>`;
-  return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow"><b>${h.esc(s.name)}</b> ${s.ended ? '<span class="pill">Ended</span>' : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span></span><span class="mineacts">${mine ? `<a class="btn sm" href="${h.sl(s.sid, 'admin', mine.key)}">Organize</a>` : ''}<button class="btn sec sm" data-psinv="${h.esc(s.sid)}">Copy invite</button><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></span></div>`;
+  return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow"><b>${h.esc(s.name)}</b> ${s.ended ? '<span class="pill">Ended</span>' : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span></span><span class="mineacts">${mine ? `<a class="btn sm" href="${h.sl(s.sid, 'admin', mine.key)}">Organize</a>` : ''}${s.date && C().minOfTime(s.time) != null && C().dayOfDate(s.date) != null ? `<button class="btn sec sm" data-psfree="${h.esc(s.sid)}">Who’s free</button>` : ''}<button class="btn sec sm" data-psinv="${h.esc(s.sid)}">Copy invite</button><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></span></div>`;
 }
 function sessionInvite(name, date, time, sid, pcode) {
   const link = abs(pcode ? h.sl(sid, 'p/' + pcode) : h.sl(sid));
@@ -396,5 +503,5 @@ async function createSession() {
 }
 
 window.PLPollUI = { matchWith: helpers => { h = helpers; return match(); }, boot, stop, homeHTML: helpers => { h = helpers; return homeHTML(); }, bindHome,
-  homeSessions: helpers => { h = helpers; return homeSessions(); }, sessionRow, bindRows, bestBlock, counts, NH, H0 };
+  homeSessions: helpers => { h = helpers; return homeSessions(); }, fitOf: (helpers, x) => { h = helpers; return x.ended ? null : fitOf(x.poll, x); }, sessionRow, bindRows, bestBlock, counts, NH, H0 };
 })();

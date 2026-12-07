@@ -191,7 +191,7 @@ const maxGamesOf = p => { const m = p ? normMaxGames(p.maxGames) : null; return 
 // Splits the checked-in players into who can still be scheduled and who has reached their game limit.
 function gameLimitSplit(s, history) {
   const h = history || S.buildHistory(s), pool = [], capped = [];
-  for (const p of active(s)) { const m = maxGamesOf(p); if (m != null && (h.played.get(p.id) || 0) >= m) capped.push(p); else pool.push(p); }
+  for (const p of active(s)) { if (p.leaveAfter) continue; const m = maxGamesOf(p); if (m != null && (h.played.get(p.id) || 0) >= m) capped.push(p); else pool.push(p); }
   return { pool, capped };
 }
 function cleanDate(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && +m[1] >= 2000 && +m[1] <= 2100 ? m[0] : null; }
@@ -209,9 +209,9 @@ function regenUpcoming(s) {
 function upcomingStale(s, u) {
   const capped = new Set(gameLimitSplit(s).capped.map(p => p.id));
   if (u.type !== 'medal' && u.matches.some(m => [...m.t1, ...m.t2].some(id => capped.has(id)))) return true;
-  const a = new Set(active(s).map(p => p.id));
+  const on = active(s).filter(p => !p.leaveAfter), a = new Set(on.map(p => p.id));
   const courts = new Set(s.courts);
-  return u.matches.some(m => [...m.t1, ...m.t2].some(id => !a.has(id)) || !courts.has(m.court)) || active(s).some(p => !u.sitting.includes(p.id) && !u.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
+  return u.matches.some(m => [...m.t1, ...m.t2].some(id => !a.has(id)) || !courts.has(m.court)) || on.some(p => !u.sitting.includes(p.id) && !u.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
 }
 // Valid losing scores for a winning score, under the session's game-to / win-by rules (the same rules validScore checks).
 // capped (time cap, or an organizer override) allows any lower score.
@@ -354,6 +354,17 @@ function reopenSession(s) {
   s.log = s.log || [];
   s.log.push({ at: Date.now(), msg: 'Session reopened.' });
 }
+// "Leaving after this round" (set from a player's phone, see migration 020): once the round they were playing ends,
+// they are checked out like an early leave. Stats stay; the organizer can check them back in.
+function applyLeaves(s, c) {
+  for (const p of s.players) {
+    if (!p.leaveAfter) continue;
+    delete p.leaveAfter;
+    if (p.removed || !p.active) continue;
+    p.active = false; p.leftAt = Date.now(); p.selfOut = true;
+    s.log = s.log || []; s.log.push({ at: Date.now(), msg: p.name + ' left after round ' + (c ? c.n : '?') + ' (from their phone).' });
+  }
+}
 function advance(s, force) {
   syncChampion(s);
   const c = cur(s);
@@ -363,6 +374,7 @@ function advance(s, force) {
     open.forEach(m => m.status = 'skipped');
     c.status = 'done'; c.endedAt = Date.now();
   }
+  applyLeaves(s, c);
   let u = upc(s);
   if (u && u.type !== 'medal' && upcomingStale(s, u)) { s.rounds.splice(s.rounds.indexOf(u), 1); u = null; }
   if (u && u.type !== 'medal' && u.type !== s.nextMode && s.nextMode !== 'none') { s.rounds.splice(s.rounds.indexOf(u), 1); u = null; }
@@ -475,6 +487,7 @@ function withdrawPlayerFromPlaying(s, r, pid) {
 function leavePlayer(s, a, str) {
   const p = s.players.find(x => x.id === a.pid);
   if (!p || p.removed) throw new Error('Player not found');
+  delete p.leaveAfter;
   const from = parseInt(a.fromRound, 10);
   if (!Number.isInteger(from) || from < 1) throw new Error('Pick the first round they leave from.');
   const repIn = a.replacement && typeof a.replacement === 'object' ? a.replacement : null;
@@ -575,10 +588,11 @@ function act(s, a, isAdmin) {
   const str = v => cleanName(v, NAME_MAX.player);
   // Players who self-registered from the player link (server sets regPending) join the pool like organizer-added players:
   // the organizer's next action first rebuilds the upcoming round so they can be scheduled.
-  if (isAdmin && s.regPending) { delete s.regPending; regenUpcoming(s); }
+  // Same for check-ins, check-outs and early leaves a player set from their phone (selfPending, migration 020).
+  if (isAdmin && (s.regPending || s.selfPending)) { delete s.regPending; delete s.selfPending; regenUpcoming(s); }
   if (!s.ended) syncChampion(s);
   switch (t) {
-    case 'absorbRegistrations': break;
+    case 'absorbRegistrations': case 'absorbSelf': break;
     case 'endSession': endSession(s); break;
     case 'reopen': reopenSession(s); break;
     case 'addPlayers': {
@@ -594,7 +608,7 @@ function act(s, a, isAdmin) {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
       if (a.name != null) { const n = str(a.name); if (n) p.name = n; }
       if (a.g != null) p.g = ['M', 'F'].includes(a.g) ? a.g : '';
-      if (a.active != null) p.active = !!a.active;
+      if (a.active != null) { p.active = !!a.active; delete p.leaveAfter; if (p.active) { delete p.leftAt; delete p.selfOut; } }
       if (a.name == null || a.g != null || a.active != null) regenUpcoming(s);
       break;
     }
@@ -688,6 +702,7 @@ function act(s, a, isAdmin) {
       if (st.timeCapMin != null) o.timeCapMin = Math.max(0, Math.min(120, +st.timeCapMin || 0));
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
       if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
+      if (st.selfCheck != null) o.selfCheck = !!st.selfCheck; // players check in/out and leave early from their phone; unset means allowed
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
       if (st.gameType != null) {
         // Singles / Doubles: set it before the first round starts (games already played can't change shape).

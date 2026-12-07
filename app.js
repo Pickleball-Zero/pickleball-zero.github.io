@@ -284,7 +284,7 @@ function setState(j) {
 // Self-registered players: the organizer's open device folds them into the upcoming round (same as adding them by hand).
 let absorbBusy = false, undoing = false, absorbHoldV = null;
 function maybeAbsorbRegistrations() {
-  if (!route || route.view !== 'admin' || !S || S.ended || !S.regPending || absorbBusy) return;
+  if (!route || route.view !== 'admin' || !S || S.ended || !(S.regPending || S.selfPending) || absorbBusy) return;
   // An undo can bring back a not-yet-scheduled sign-up; don't re-apply it right away, or the organizer could never undo past it.
   if (undoing) { absorbHoldV = S.version; return; }
   if (S.version === absorbHoldV) return;
@@ -719,6 +719,49 @@ function meCard(ps, myId) {
   if (REMOTE) return myId ? `<div class="card playingas" id="playingas"><div class="row"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>${myRatingCard(myId)}</div>` : '';
   return `<div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
 }
+// Players check themselves in and out, and leave early, from their own phone (live version; organizer setting
+// "Check in from phones", on unless turned off). The server (pl_player_self, migration 020) only changes the name this
+// phone claimed, proven by its claim token.
+const selfOn = () => !!(REMOTE && S && !S.ended && S.settings.selfCheck !== false);
+function selfCardHTML(myId) {
+  if (!selfOn() || !myId || P(myId).name === '?') return '';
+  const p = P(myId), c = cur();
+  const inGame = !!(c && c.matches.some(m => m.status !== 'final' && m.status !== 'skipped' && [...m.t1, ...m.t2].includes(myId)));
+  let body;
+  if (p.leaveAfter) body = `<p id="selfstate"><b>You’re leaving after this round.</b> Finish your game; you won’t be put in later rounds. Your results stay in the standings.</p><div class="row"><button type="button" class="btn sec" data-self="stay">Undo: I’m staying</button></div>`;
+  else if (!p.active) body = `<p id="selfstate"><b>You’re checked out.</b>${p.selfOut ? ' Your results stay in the standings.' : ''}</p><div class="row"><button type="button" class="btn" data-self="in">I’m here: check me in</button></div>`;
+  else body = `<p id="selfstate"><b>You’re checked in.</b></p><div class="row"><button type="button" class="btn sec" data-self="leave">${inGame ? 'Leaving after this round' : 'Leave now'}</button></div><p class="small muted" style="margin-bottom:0">${inGame ? 'You finish the game you’re in, then you’re off the schedule.' : 'You’re taken off the next rounds right away.'} Your results stay and the organizer sees a note. You can undo until the next round starts.</p>`;
+  return `<div class="card selfcard noprint" id="selfcard"><h3 style="margin-top:0">Your status</h3>${body}</div>`;
+}
+async function selfAct(action) {
+  const c = cur(), myId = me();
+  const inGame = !!(c && myId && c.matches.some(m => m.status !== 'final' && m.status !== 'skipped' && [...m.t1, ...m.t2].includes(myId)));
+  if (action === 'leave' && !confirm(inGame ? 'Leave after this round? You finish the game you’re in, then you won’t be scheduled again.' : 'Leave now? You won’t be put in the next rounds.')) return;
+  try {
+    const r = await window.PLRemote.rpc('pl_player_self', { p_id: route.id, p_code: route.pcode || LS.get('pz-pcode-' + route.id, null), p_token: LS.get('pz-ptok-' + route.id, null), p_action: action });
+    await load();
+    toast({ after: 'You’re leaving after this round', now: 'You’re checked out', in: 'You’re checked in', stay: 'You’re staying' }[r && r.effect] || 'Saved');
+  } catch (e) { toast(e.message, 5000); if (e.status === 403) recheckClaim(); }
+}
+// You're-up notice: when a round puts this phone's player on a court, the open player page vibrates (where the phone
+// supports it) and shows a banner with the court and opponents. Once per round per device (remembered in local storage);
+// only while the page is open (no push notifications).
+let upDismissed = null;
+function youreUpHTML(myId, c) {
+  if (!myId || !c || S.ended || P(myId).name === '?') return '';
+  const m = matchOf(c, myId); if (!m || m.status === 'final' || m.status === 'skipped') return '';
+  const k = 'pz-up-' + S.id + '-' + myId;
+  if (LS.get(k, null) !== c.id) {
+    LS.set(k, c.id); upDismissed = null;
+    try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) { }
+  } else if (upDismissed === c.id || !upFresh.has(c.id)) return '';
+  upFresh.add(c.id);
+  const mine = m.t1.includes(myId) ? m.t1 : m.t2, opp = m.t1.includes(myId) ? m.t2 : m.t1;
+  const who = m.kind === 'cutthroat' ? 'Cut-throat with ' + m.t1.filter(x => x !== myId).map(nm).join(' &amp; ')
+    : (mine.length > 1 ? 'With <b>' + mine.filter(x => x !== myId).map(nm).join('') + '</b> vs ' : 'vs ') + '<b>' + opp.map(nm).join(' &amp; ') + '</b>';
+  return `<div class="upbanner noprint" id="youreup" role="alert"><div class="grow"><div class="upt">🔔 You’re up · ${esc(roundLabel(c))}</div><div class="upc">Court ${esc(m.court)}</div><div>${who}</div></div><button type="button" class="btn" data-updismiss="${esc(c.id)}">Got it</button></div>`;
+}
+const upFresh = new Set(); // rounds whose banner this page load has shown (a reload doesn't bring a seen banner back)
 function renderPlayer() {
   document.body.classList.remove('watch');
   if (S.ended) {
@@ -741,16 +784,18 @@ function renderPlayer() {
   let mine = '';
   if (myId && P(myId).name !== '?') {
     const mc = matchOf(c, myId), mu = matchOf(u, myId);
-    const desc = (r, m) => { if (!r) return '<span>Not scheduled yet</span>'; if (r === u && nextPending(u)) return '<span>Set from this round’s results</span>'; if (!m) return r.sitting.includes(myId) ? '<span class="big">🪑 Sitting out (sub)</span>' : '<span>Not in this round (checked out?)</span>';
+    const desc = (r, m) => { if (!r) return '<span>Not scheduled yet</span>'; if (r === u && nextPending(u)) return '<span>Set from this round’s results</span>'; if (!m) return r.sitting.includes(myId) ? '<span class="big">🪑 Sitting out (sub)</span>' : (P(myId).leaveAfter ? '<span>You’re leaving after this round</span>' : '<span>Not in this round (checked out?)</span>');
       const mySide = m.t1.includes(myId) ? m.t1 : m.t2, opp = m.t1.includes(myId) ? m.t2 : m.t1;
       if (m.kind === 'cutthroat') return `<span class="big">Court ${esc(m.court)}</span><br>Cut-throat with ${m.t1.filter(x => x !== myId).map(nm).join(' &amp; ')}`;
       return `<span class="big">Court ${esc(m.court)}</span><br>${mySide.length > 1 ? 'Partner: <b>' + mySide.filter(x => x !== myId).map(nm).join('') + '</b><br>' : ''}vs <b>${sideText(opp)}</b>${m.status === 'final' ? `<br>Final: ${m.t1.includes(myId) ? m.s1 + '–' + m.s2 : m.s2 + '–' + m.s1}` : ''}`; };
     mine = `<div class="mycard"><div class="row"><div class="grow"><div class="small">NOW ${c ? '· ' + esc(roundLabel(c)) : ''}</div>${desc(c, mc)}</div>${mc && S.settings.allowPlayerScores ? `<button class="btn editbtn" data-score="${mc.id}">${mc.status === 'final' ? '✏️ Edit score' : 'Enter score'}</button>` : ''}</div><hr style="border-color:rgba(255,255,255,.4)"><div class="small">UP NEXT</div>${desc(u, mu)}</div>`;
-    if (!P(myId).active) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
+    if (!P(myId).active && !selfOn()) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
   }
   app.innerHTML = `
+  ${youreUpHTML(myId, c)}
   ${meCard(ps, myId)}
   ${mine}
+  ${selfCardHTML(myId)}
   ${podiumHTML()}
   ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores, player: true })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { me: myId })).join('')}</div>${sittingBox(u, 'Sitting next')}<p class="small muted">Up next can still change if people check in or out.</p>`) : ''}
@@ -952,6 +997,8 @@ function openSeries(mid) {
   draw();
 }
 document.addEventListener('click', e => {
+  { const ud = e.target.closest('[data-updismiss]'); if (ud) { upDismissed = ud.dataset.updismiss; render(); return; } }
+  { const sf = e.target.closest('[data-self]'); if (sf) { selfAct(sf.dataset.self); return; } }
   if (e.target.closest('[data-copyres]')) { copyResults(); return; }
   const lk = e.target.closest('[data-locked]'); if (lk) { toast(lk.dataset.locked, 5000); return; }
   const hs = e.target.closest('details.hist > summary'); if (hs) { const d = hs.parentElement; if (d.dataset.hid) { if (d.open) openHist.delete(d.dataset.hid); else openHist.add(d.dataset.hid); } return; }
@@ -1014,6 +1061,10 @@ function adminBoard() {
     const outIn = [...c.matches.flatMap(m => [...m.t1, ...m.t2])].filter(id => !P(id).active);
     const left = c.matches.filter(m => m.status !== 'final').length;
     h += `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2>`;
+    { const nmL = l => l.map(p => esc(p.name)).join(', ');
+      const leaving = S.players.filter(p => p.leaveAfter && !p.removed), gone = S.players.filter(p => p.selfOut && !p.active && !p.removed && p.leftAt && p.leftAt >= (c.startedAt || 0) - 5000);
+      const bits = [leaving.length ? nmL(leaving) + (leaving.length > 1 ? ' are' : ' is') + ' leaving after this round' : '', gone.length ? nmL(gone) + ' left early' : ''].filter(Boolean);
+      if (bits.length) h += `<div class="warnbox" id="leavenote">📱 ${bits.join('. ')} (from their phone). Results stay. To bring someone back, check them in on the Players tab.</div>`; }
     if (outIn.length) h += `<div class="warnbox">${outIn.map(nm).join(', ')} ${outIn.length > 1 ? 'are' : 'is'} checked out but still on a court. Use <b>Sub / swap</b> below to bring in a sitter.</div>`;
     h += `<div class="courts">${c.matches.map(m => courtCard(c, m, { scorable: true, admin: true, pickLen: true })).join('')}</div>${sittingBox(c)}`;
     h += swapUI(c);
@@ -1068,7 +1119,8 @@ function adminPlayers() {
   const teamOf = id => S.teams.find(t => t.p1 === id || t.p2 === id);
   const cnt = g => ps.filter(p => p.active && p.g === g).length;
   const regCard = !REMOTE ? '' : `<div class="card" id="regsetting"><div class="row"><h2 class="grow" style="margin:0">Registration</h2><div class="seg" role="group" aria-label="Self-registration">${[[true, 'Open'], [false, 'Closed']].map(([v, l]) => `<button type="button" data-regopen="${v}" aria-pressed="${(S.settings.regOpen !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.regOpen !== false ? 'Open: people with the player link can tap “I’m new” to add their own name. They join the player pool for the next round.' : 'Closed: nobody can add a new name from the player link. People can still pick unclaimed names on the list.'} <span class="vchk" aria-hidden="true">✓</span> = claimed on a phone or self-registered.</p></div>`;
-  let h = regCard + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
+  const selfSet = !REMOTE ? '' : `<div class="card" id="selfsetting"><div class="row"><h2 class="grow" style="margin:0">Check in from phones</h2><div class="seg" role="group" aria-label="Players check in and out from their phone">${[[true, 'On'], [false, 'Off']].map(([v, l]) => `<button type="button" data-selfcheck="${v}" aria-pressed="${(S.settings.selfCheck !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.selfCheck !== false ? 'On: players can check themselves in and out on their own player page, and tap “Leaving after this round” if they have to go early. You see a note on the board.' : 'Off: only you can check players in and out.'}</p></div>`;
+  let h = regCard + selfSet + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
   const claimed = new Set(REMOTE ? (S.claimed || []) : []);
   const nClaimed = ps.filter(p => claimed.has(p.id)).length;
   h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span>${REMOTE ? `<span class="pill" id="claimcount">📱 ${nClaimed}/${ps.length} claimed</span>` : ''}</div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>
@@ -1090,7 +1142,7 @@ function adminPlayers() {
     const claimTag = !REMOTE ? '' : claimed.has(p.id)
       ? `<span class="pill claimed" data-claimstate="${p.id}">📱 Claimed</span><button class="btn sec sm" data-release="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`
       : `<span class="pill unclaimed" data-claimstate="${p.id}">Unclaimed</span>`;
-    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}<button type="button" class="rt ratebtn${ratingOf(p, SINGLES()) == null ? ' nr' : ''}" data-rate="${p.id}" aria-label="${SINGLES() ? 'Singles' : 'Doubles'} rating ${fmtRating(ratingOf(p, SINGLES()))} for ${esc(p.name)}. Tap to change." title="${SINGLES() ? 'Singles' : 'Doubles'} rating. Tap to change.">${fmtRating(ratingOf(p, SINGLES()))}</button>${maxBtn(p)}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
+    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${p.leaveAfter ? '<span class="pill warn" data-leaving="' + p.id + '">Leaving after this round</span>' : p.selfOut && !p.active ? '<span class="pill" data-leftphone="' + p.id + '">Left (phone)</span>' : ''}${claimTag}<button type="button" class="rt ratebtn${ratingOf(p, SINGLES()) == null ? ' nr' : ''}" data-rate="${p.id}" aria-label="${SINGLES() ? 'Singles' : 'Doubles'} rating ${fmtRating(ratingOf(p, SINGLES()))} for ${esc(p.name)}. Tap to change." title="${SINGLES() ? 'Singles' : 'Doubles'} rating. Tap to change.">${fmtRating(ratingOf(p, SINGLES()))}</button>${maxBtn(p)}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
@@ -1311,6 +1363,7 @@ function bindAdmin() {
     try { await act({ type: 'removePlayer', pid }); } catch (e) { return; }
     if (wasClaimed) { try { await window.PLRemote.rpc('pl_release_claim', { p_id: S.id, p_key: KEY, p_player_id: pid }); } catch (e) { } load(); }
   });
+  app.querySelectorAll('[data-selfcheck]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { selfCheck: b.dataset.selfcheck === 'true' } }));
   app.querySelectorAll('[data-regopen]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { regOpen: b.dataset.regopen === 'true' } }));
   app.querySelectorAll('[data-leave]').forEach(b => b.onclick = () => openLeave(b.dataset.leave));
   app.querySelectorAll('[data-teaminfo]').forEach(b => b.onclick = () => toast(b.getAttribute('aria-label') || 'Fixed team'));

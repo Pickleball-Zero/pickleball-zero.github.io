@@ -371,3 +371,10 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 }
 @media print{.playbar{display:none!important}}
 .copyrow{margin-top:10px}
+
+/* You're-up banner on the player page */
+.upbanner{display:flex;gap:12px;align-items:center;background:var(--accent);color:#1d1600;border-radius:16px;padding:14px;margin:10px 0;font-size:17px;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.upbanner .upt{font-weight:800;font-size:15px;text-transform:uppercase;letter-spacing:.03em}
+.upbanner .upc{font-size:30px;font-weight:900;line-height:1.1}
+.upbanner .btn{background:#1d1600;color:#fff;border-color:#1d1600}
+.selfcard #selfstate{margin-top:0}

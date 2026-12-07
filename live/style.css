@@ -332,3 +332,4 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .linkbox .qr { margin: .4rem 0; }
 .syncinfo { margin-top: .5rem; }
 .syncinfo p { margin: .4rem 0 0; }
+.champban{border:3px solid #d4a017;background:linear-gradient(135deg,rgba(212,160,23,.18),transparent 60%)}.champban .champnames{font-size:1.35em;font-weight:900;margin:6px 0}.champwatch{border-left:4px solid #d4a017}.champbadge{white-space:nowrap}

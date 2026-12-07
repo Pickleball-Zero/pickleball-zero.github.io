@@ -10,6 +10,9 @@ const pk = (a, b) => a < b ? a + '|' + b : b + '|' + a;
 //   discovery = Discovery ladder (doubles): winning teams stay together and move up, losing teams split and move down
 const LADDERS = ['ladder', 'discovery'];
 const isLadder = f => LADDERS.includes(f);
+// Bottom-court sit-outs (ladder formats, doubles): settings.bottomSit true/false; unset = on for the Discovery ladder and off for
+// the Up & down ladder (so sessions that existed before the option behave exactly as before).
+const bottomSitOn = st => !!st && isLadder(st.format) && st.gameType !== 'singles' && (st.bottomSit === true || (st.bottomSit == null && st.format === 'discovery'));
 
 // History from rounds that are done or playing (medal rounds excluded from sit fairness).
 function buildHistory(session, upToRoundIndex) {
@@ -227,12 +230,15 @@ function singlesRound(opts) {
 }
 
 // ---- sitter choice shared by every format: fewest effective sits first, fixed teams sit as a unit.
-function chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng) {
+// prio (optional Set of ids): bottom-court sit-outs. Units with a prio player are taken first (fewest effective sits among them),
+// and the usual fairness rule only picks once no prio unit fits.
+function chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng, prio) {
   const sit = []; let need = S; const chosen = new Set();
   const order = shuffle(unitsAll, rng);
   let guard = 0;
   while (need > 0 && guard++ < 200) {
-    const cands = order.filter(u => !chosen.has(u) && u.ids.length <= need);
+    let cands = order.filter(u => !chosen.has(u) && u.ids.length <= need);
+    if (prio && prio.size) { const pc = cands.filter(u => u.ids.some(id => prio.has(id))); if (pc.length) cands = pc; }
     if (!cands.length) break;
     const v = Math.min(...cands.map(unitEff));
     let tier = cands.filter(u => unitEff(u) === v);
@@ -342,7 +348,7 @@ function placeLadder(units, keyOf, full, small, rankOf, jit, teamsFirst) {
 function sortedDoubles(r) { return r.matches.filter(m => m.kind === 'doubles'); }
 // Ladder position for each player: winners move up one court, losers down one; top winners and bottom losers stay.
 // Players with no ladder game yet (or back from a sit) are placed by their last court, else by standings.
-function ladderKeys(ids, ladderRounds, courts, rankOf, inherit) {
+function ladderKeys(ids, ladderRounds, courts, rankOf, inherit, bottomBack) {
   const keys = new Map();
   const rounds = ladderRounds.slice().reverse();
   for (const id0 of ids) {
@@ -367,6 +373,8 @@ function ladderKeys(ids, ladderRounds, courts, rankOf, inherit) {
       break;
     } }
     if (!k) k = { pos: Math.floor(rankOf(id0) / 4), tag: 0.45 };
+    // bottom-court sit-outs: anyone who did not play the last ladder round (waiting, new) comes back in on the lowest court
+    if (bottomBack && rounds.length && !who.some(id => rounds[0].matches.some(m => [...m.t1, ...m.t2].includes(id)))) k = { pos: 999, tag: k.tag };
     keys.set(id0, k);
   }
   return keys;
@@ -452,12 +460,19 @@ function structuredRound(c) {
   const unitEff = u => Math.min(...u.ids.map(eff));
   let best = null;
   const tries = fmt === 'swiss' ? 60 : 40;
-  const keys = lad ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit) : null;
+  const bsit = lad && bottomSitOn(opts.settings);
+  const keys = lad ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit, bsit) : null;
+  // bottom-court sit-outs: the losers of the lowest doubles court last round sit first (only right after a scored ladder round)
+  let prio = null;
+  if (bsit && S > 0 && ladderRounds.length && opts.lastRound && ladderRounds[ladderRounds.length - 1].id === opts.lastRound.id) {
+    const ds = sortedDoubles(opts.lastRound), bm = ds[ds.length - 1];
+    if (bm && bm.status === 'final' && bm.s1 !== bm.s2) prio = new Set((bm.s1 > bm.s2 ? bm.t2 : bm.t1).filter(id => ids.includes(id)));
+  }
   const lastPartner = new Map();
   if (fmt === 'ladder' && ladderRounds.length) for (const m of ladderRounds[ladderRounds.length - 1].matches) if (m.kind === 'doubles') { lastPartner.set(m.t1[0], m.t1[1]); lastPartner.set(m.t1[1], m.t1[0]); lastPartner.set(m.t2[0], m.t2[1]); lastPartner.set(m.t2[1], m.t2[0]); }
   const splitExtra = fmt === 'discovery' ? ladderSplitCost(ladderRounds, opts.lastRound, opts.inherit, teamOf) : null;
   for (let it = 0; it < tries; it++) {
-    const pickS = chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng);
+    const pickS = chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng, prio);
     if (!pickS) continue;
     const { sit, chosen } = pickS;
     const live = unitsAll.filter(u => !chosen.has(u));
@@ -720,5 +735,5 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { bottomSitOn, LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;

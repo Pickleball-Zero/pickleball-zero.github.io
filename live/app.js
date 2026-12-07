@@ -553,7 +553,7 @@ function courtCard(r, m, opts = {}) {
   const mine = opts.me && [...m.t1, ...m.t2].includes(opts.me);
   const w1 = fin && m.s1 > m.s2, w2 = fin && m.s2 > m.s1;
   const medal = m.medal ? `<span class="pill ${m.medal}">${m.medal === 'gold' ? '🥇 Gold match' : '🥉 Bronze match'}</span>` : '';
-  const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (LADDER_FAMILY(r.format) || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? '<span class="pill gold">▲ Top court</span>' : '');
+  const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (LADDER_FAMILY(r.format) || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? (S.champ && S.champ.on ? '<span class="pill gold">🏆 Championship Court</span>' : '<span class="pill gold">▲ Top court</span>') : '');
   let body;
   if (ct) body = `<div class="team t1"><span class="nm">${m.t1.map((id, i) => nm(id) + (fin && m.scores ? ` <b>${m.scores[i]}</b>` : '')).join(' · ')}</span></div><div class="small muted">Each player keeps their own score. Counts as games played only.</div>`;
   else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1, true)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2, true)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
@@ -631,13 +631,46 @@ function standingsTable(limit) {
   if (limit) use = pg ? cols.filter(c => ['W', 'L', 'Win %', 'PD/G', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF/G')) : cols.filter(c => ['W', 'L', 'PD', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF'));
   const th = c => `<th${c[2] && rk(c[2]) ? rk(c[2]) : ''}${c[0] === 'GP' ? ' title="Games played"' : ''}>${c[0]}</th>`;
   const td = (c, s) => { const v = c[1](s); const med = typeof v === 'string' && v.indexOf('class="medal') >= 0; return `<td${c[2] && rk(c[2]) ? rk(c[2]) : ''}${med ? ' class="hasmedal"' : ''}>${v}</td>`.replace(/<td class="rk" class="hasmedal">/, '<td class="rk hasmedal">'); };
-  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)} ${rtg(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
+  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)} ${rtg(s.id)}${champBadge(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
   const hasMedals = rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
   const teams = S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>${pg ? 'PD/G' : 'PD'}</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${pg ? sf1(t.pdg || 0) : t.pd}</td></tr>`).join('')}</tbody></table></div>` : '';
   const legend = hasMedals ? `<p class="small muted medalkey" id="medalkey">🥇🥈🥉 Top 3 in each column, ranked on its own${pg ? ' (per game)' : ''}; ties share a medal, and a tie for gold means the next player gets bronze.</p>` : '';
   return `<div class="tablewrap"><table class="standtbl${pg ? ' pgmode' : ''}"><thead><tr><th>#</th><th>Player</th>${use.map(th).join('')}${limit ? '' : '<th>Sat</th>'}</tr></thead><tbody>${body}</tbody></table></div>${teams}${legend}${anyVerified() ? VLEGEND : ''}<p class="small muted" id="rankedby">${(pg ? RANK_LABEL_PG : RANK_LABEL)[by]} ${pg ? 'GP is games played; per-game values use scored games (a best-of series counts each game it played).' : ''} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
 }
-function podiumHTML() {
+// Championship Court (ladder formats): champions banner, or the current top-court streak while nobody is crowned yet.
+function champHTML() {
+  const c = S.champ; if (!c || !c.on) return '';
+  if (c.champion) return `<div class="card champban" id="champban" role="status"><h2 style="margin:0">🏆 Champions</h2><p class="champnames">${sideText(c.champion.ids)}</p><p class="small" style="margin:0">${c.champion.wins} straight wins on the Championship Court (round ${c.champion.roundN}).${S.champSwitch ? ' All pairs now split: the format switched to the Up &amp; down ladder.' : ''}</p></div>`;
+  if (S.ended) return '';
+  return `<div class="card champwatch" id="champwatch"><b>🏆 Championship Court</b> <span class="small muted">${c.streak ? `${sideText(c.streak.ids)}: ${c.streak.wins} straight win${c.streak.wins === 1 ? '' : 's'} on the top court (${c.need} to be crowned)` : `${c.need} straight wins on the top court crown the champions.`}</span></div>`;
+}
+const champBadge = id => S.champ && S.champ.champion && S.champ.champion.ids.includes(id) ? ' <span class="pill gold champbadge">🏆 Champion</span>' : '';
+const LADDER_NOW = () => !SINGLES() && (fmtNow() === 'ladder' || fmtNow() === 'discovery');
+// Start on the top court: two players who start as partners on the top court in round 1 (ladder formats, doubles).
+function seedCard() {
+  if (!LADDER_NOW()) return '';
+  const seed = Array.isArray(S.settings.topSeed) ? S.settings.topSeed : null, played = S.rounds.some(r => r.status !== 'upcoming');
+  if (played) return seed ? `<div class="card" id="seedcard"><h2 style="margin-top:0">Start on the top court</h2><p class="small muted">${nm(seed[0])} &amp; ${nm(seed[1])} started round 1 on the top court. Round 1 has been played, so this no longer applies.</p></div>` : '';
+  const ps = S.players.filter(p => p.active && !p.removed);
+  const opts = sel => '<option value="">Player</option>' + ps.map(p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  return `<div class="card" id="seedcard"><h2 style="margin-top:0">Start on the top court</h2><p class="small muted">Two players who start together as partners on the top court in round 1, for example returning champions defending their title. They don’t need to be a fixed team; everyone else is drawn at random.</p>
+  ${seed ? `<p id="seednow">🏆 <b>${nm(seed[0])} &amp; ${nm(seed[1])}</b> start on the top court.</p>` : ''}
+  <div class="row"><select id="seed1" aria-label="Top court player 1">${opts(seed && seed[0])}</select><span>&amp;</span><select id="seed2" aria-label="Top court player 2">${opts(seed && seed[1])}</select><button class="btn sm" data-act="seedSave">Save</button>${seed ? '<button class="btn sec sm" data-act="seedClear">Clear</button>' : ''}</div></div>`;
+}
+// Ladder options (Settings): Championship Court tracking and bottom-court sit-outs.
+function ladderOptsCards() {
+  if (!LADDER_NOW()) return '';
+  const st = S.settings, bs = st.bottomSit === true || (st.bottomSit == null && fmtNow() === 'discovery'), cw = [2, 3, 4, 5].includes(+st.champWins) ? +st.champWins : 3;
+  return `<div class="card" id="champcard"><h2 style="margin-top:0">🏆 Championship Court</h2>
+  <label class="chk"><input type="checkbox" id="champon" ${st.champOn ? 'checked' : ''}> Crown champions on the top court</label>
+  <label>Wins in a row to be crowned <select id="champwins">${[2, 3, 4, 5].map(n => `<option value="${n}" ${n === cw ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+  <p class="small muted">The same two partners winning this many games in a row on the top court become champions (once per session; bonus and medal games don’t count). In a Discovery ladder session all pairs then split: the format switches to the Up &amp; down ladder from the next round. Champions on a fixed team stay fixed.</p></div>
+  <div class="card" id="bottomsitcard"><h2 style="margin-top:0">Who sits out</h2>
+  <label class="chk"><input type="checkbox" id="bottomsit" ${bs ? 'checked' : ''}> Bottom-court sit-outs</label>
+  <p class="small muted">When the players don’t fill the courts, the losers of the lowest court sit out first (fewest sits first), and waiting players come back in on the lowest court. Off: sit-outs rotate fairly across everyone. Default: on for the Discovery ladder, off for the Up &amp; down ladder.</p></div>`;
+}
+function podiumHTML() { return champHTML() + podium0(); }
+function podium0() {
   const r = lastMedal(); if (!r || r.status === 'upcoming') return '';
   const g = r.matches.find(m => m.medal === 'gold'), b = r.matches.find(m => m.medal === 'bronze');
   if (!g || g.status !== 'final') return '';
@@ -968,7 +1001,7 @@ function adminPlayers() {
   const free = ps.filter(p => !teamOf(p.id));
   if (SINGLES()) h += `<div class="card" id="fixedteams"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Fixed teams are for doubles. This session plays singles (one player per side), so there are no partners to fix. Change the game type on the Settings tab before the first round to use them.</p></div>`;
   else h += `<div class="card" id="teamscard"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${drawBar(free)}${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
-  <div class="row"><select id="tm1" aria-label="Team player 1"><option value="">Player 1</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="tm2" aria-label="Team player 2"><option value="">Player 2</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn sm" data-act="team">Make team</button></div></div>`;
+  <div class="row"><select id="tm1" aria-label="Team player 1"><option value="">Player 1</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="tm2" aria-label="Team player 2"><option value="">Player 2</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn sm" data-act="team">Make team</button></div></div>` + seedCard();
   const removed = S.players.filter(p => p.removed);
   if (removed.length) h += `<p class="small muted">Removed (kept for history): ${removed.map(p => esc(p.name)).join(', ')}</p>`;
   return h;
@@ -999,7 +1032,7 @@ function adminSettings() {
   <div class="row"><button class="btn sm" data-act="setdate">Save date</button>${S.date ? '<button class="btn sec sm" data-act="cleardate">Clear date</button>' : ''}<span class="small muted grow">Optional. Shown on the session and on everyone's home list (Upcoming before it starts).</span></div></div>
   <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><div class="row" style="margin-top:8px"><b>Standings</b>${perGamePicker()}</div>${perGameHint()}<p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
   <div class="card" id="gametypecard"><h2 style="margin-top:0">Game type</h2>${gameTypeSeg('gtsettings')}<p class="small muted">${SINGLES() ? 'Singles: one player per side, one match per court. Odd players or more players than courts get byes, rotated fairly.' : 'Doubles: two players per side.'}</p></div>
-  <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', fmtOptions(SINGLES() ? 'singles' : 'doubles'), fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
+  <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', fmtOptions(SINGLES() ? 'singles' : 'doubles'), fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>${ladderOptsCards()}
   <div class="card"><h2 style="margin-top:0">Games</h2><div class="row"><label>Game to ${sel('gameTo', [[11, '11'], [15, '15'], [21, '21'], [7, '7'], [9, '9']], s.gameTo)}</label><label>Win by ${sel('winBy', [[2, '2'], [1, '1']], s.winBy)}</label><label>Time cap ${sel('timeCapMin', [[0, 'none'], [10, '10 min'], [12, '12 min'], [15, '15 min'], [18, '18 min'], [20, '20 min'], [25, '25 min']], s.timeCapMin)}</label></div>
   <div class="row" style="margin-top:8px"><label>Match length ${sel('bestOf', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOf || 1)}</label><label>Medal / finale games ${sel('bestOfMedal', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOfMedal || 1)}</label></div><p class="small muted">A series ends when one side wins 2 games (best of 3) or 3 games (best of 5). Standings count match wins; every game's points count toward points and point differential. Changing this only affects rounds that haven’t started; you can also set the length per court on the Board.</p>
   ${ck('autoAdvance', s.autoAdvance, 'Auto-start the next round when every court has reported')}
@@ -1161,6 +1194,9 @@ function bindAdmin() {
   });
   app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => adminAct(b.dataset.act, b));
   app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => act({ type: 'setNextMode', mode: b.dataset.mode }));
+  const chOn = $('#champon'); if (chOn) chOn.onchange = () => act({ type: 'settings', settings: { champOn: chOn.checked } });
+  const chW = $('#champwins'); if (chW) chW.onchange = () => act({ type: 'settings', settings: { champWins: +chW.value } });
+  const bSit = $('#bottomsit'); if (bSit) bSit.onchange = () => act({ type: 'settings', settings: { bottomSit: bSit.checked } });
   app.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { format: b.dataset.fmt }, pickNext: true }));
   app.querySelectorAll('[data-mbo]').forEach(sel => sel.onchange = () => act({ type: 'setMatchBestOf', matchId: sel.dataset.mbo, bestOf: +sel.value }));
   const bos = $('#bestofsel'); if (bos) bos.onchange = () => act({ type: 'settings', settings: { bestOf: +bos.value } });
@@ -1199,6 +1235,8 @@ async function adminAct(k) {
   try {
     switch (k) {
       case 'drawTeams': openDrawTeams(); break;
+      case 'seedSave': await act({ type: 'setTopSeed', p1: $('#seed1').value, p2: $('#seed2').value }); break;
+      case 'seedClear': await act({ type: 'setTopSeed', clear: true }); break;
       case 'start': await act({ type: 'start' }); break;
       case 'advance': await act({ type: 'advance' }); window.scrollTo(0, 0); break;
       case 'advanceForce': if (confirm('Some games have no score. Mark them skipped and start the next round?')) { await act({ type: 'advance', force: true }); window.scrollTo(0, 0); } break;

@@ -837,7 +837,8 @@ function resultsText(s, opts = {}) {
   const when = s.ended && s.endedAt ? s.endedAt : (s.rounds.find(r => r.startedAt) || {}).startedAt || s.created;
   if (when) lines.push(dayText(when));
   const done = s.rounds.filter(r => r.status === 'done' || (r.status === 'playing' && roundComplete(r))).length;
-  lines.push(s.ended ? 'Final results' : 'Standings so far (' + done + ' round' + (done === 1 ? '' : 's') + ' complete)');
+  const live = s.rounds.find(r => r.status === 'playing' && !roundComplete(r) && r.matches.some(m => m.status === 'final'));
+  lines.push(s.ended ? 'Final results' : live ? 'Standings after round ' + live.n + ' (in progress)' : 'Standings after ' + done + ' completed round' + (done === 1 ? '' : 's'));
   const med = s.rounds.filter(r => r.type === 'medal' && r.status !== 'upcoming').pop();
   const g = med && med.matches.find(m => m.medal === 'gold' && m.status === 'final');
   const top = [];

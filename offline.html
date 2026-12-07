@@ -372,12 +372,13 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
   .court .vs{font-size:11px;line-height:1.1}
   .court .editrow{margin-top:6px!important}
   .court .editrow .btn{min-height:44px;padding:8px 14px}
-  body.hasbar main{padding-bottom:92px}
-  body.hasbar .site-foot{padding-bottom:84px}
+  body.hasbar main{padding-bottom:calc(var(--pbh, 72px) + env(safe-area-inset-bottom) + 16px)}
+  body.hasbar .site-foot{padding-bottom:calc(var(--pbh, 72px) + env(safe-area-inset-bottom) + 8px)}
   .playbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.12)}
   .playbar .pb-count{flex:1;font-weight:700;font-size:17px}
   .playbar .btn{min-height:48px}
-  body.hasbar .toast:not(.top){bottom:88px}
+  /* messages dock into the bar, over the score count only: never over cards, dialogs or the Next round button */
+  body.hasbar .toast:not(.top){bottom:calc(env(safe-area-inset-bottom) + 10px);left:10px;right:auto;transform:none;max-width:calc(100% - 200px);font-size:14px;padding:10px 12px;z-index:16}
 }
 @media print{.playbar{display:none!important}}
 .copyrow{margin-top:10px}
@@ -2037,7 +2038,8 @@ function resultsText(s, opts = {}) {
   const when = s.ended && s.endedAt ? s.endedAt : (s.rounds.find(r => r.startedAt) || {}).startedAt || s.created;
   if (when) lines.push(dayText(when));
   const done = s.rounds.filter(r => r.status === 'done' || (r.status === 'playing' && roundComplete(r))).length;
-  lines.push(s.ended ? 'Final results' : 'Standings so far (' + done + ' round' + (done === 1 ? '' : 's') + ' complete)');
+  const live = s.rounds.find(r => r.status === 'playing' && !roundComplete(r) && r.matches.some(m => m.status === 'final'));
+  lines.push(s.ended ? 'Final results' : live ? 'Standings after round ' + live.n + ' (in progress)' : 'Standings after ' + done + ' completed round' + (done === 1 ? '' : 's'));
   const med = s.rounds.filter(r => r.type === 'medal' && r.status !== 'upcoming').pop();
   const g = med && med.matches.find(m => m.medal === 'gold' && m.status === 'final');
   const top = [];
@@ -2647,7 +2649,10 @@ let S = null, route = null, KEY = null, tab = LS.get('pz-tab', 'board'), es = nu
 function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; }
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
-function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
+// A toast shown while a dialog is open sits at the top; once the dialog closes it drops back to its usual place (docked in the phone bar).
+const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (t) t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && (t.textContent || '').length > 48)); };
+setTimeout(() => { const md = $('#modal'); if (md && window.MutationObserver) new MutationObserver(toastSpot).observe(md, { attributes: true, attributeFilter: ['hidden'] }); }, 0);
+function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && String(msg).length > 48)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
@@ -3312,7 +3317,7 @@ function render() {
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
-  document.body.classList.toggle('hasbar', !!$('#playbar'));
+  { const pb = $('#playbar'); document.body.classList.toggle('hasbar', !!pb); if (pb && pb.offsetHeight) document.documentElement.style.setProperty('--pbh', pb.offsetHeight + 'px'); }
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }

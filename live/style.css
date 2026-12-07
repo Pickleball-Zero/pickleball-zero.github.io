@@ -361,12 +361,13 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
   .court .vs{font-size:11px;line-height:1.1}
   .court .editrow{margin-top:6px!important}
   .court .editrow .btn{min-height:44px;padding:8px 14px}
-  body.hasbar main{padding-bottom:92px}
-  body.hasbar .site-foot{padding-bottom:84px}
+  body.hasbar main{padding-bottom:calc(var(--pbh, 72px) + env(safe-area-inset-bottom) + 16px)}
+  body.hasbar .site-foot{padding-bottom:calc(var(--pbh, 72px) + env(safe-area-inset-bottom) + 8px)}
   .playbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.12)}
   .playbar .pb-count{flex:1;font-weight:700;font-size:17px}
   .playbar .btn{min-height:48px}
-  body.hasbar .toast:not(.top){bottom:88px}
+  /* messages dock into the bar, over the score count only: never over cards, dialogs or the Next round button */
+  body.hasbar .toast:not(.top){bottom:calc(env(safe-area-inset-bottom) + 10px);left:10px;right:auto;transform:none;max-width:calc(100% - 200px);font-size:14px;padding:10px 12px;z-index:16}
 }
 @media print{.playbar{display:none!important}}
 .copyrow{margin-top:10px}

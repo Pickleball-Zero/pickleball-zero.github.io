@@ -39,7 +39,10 @@ let S = null, route = null, KEY = null, tab = LS.get('pz-tab', 'board'), es = nu
 function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; }
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
-function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
+// A toast shown while a dialog is open sits at the top; once the dialog closes it drops back to its usual place (docked in the phone bar).
+const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (t) t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && (t.textContent || '').length > 48)); };
+setTimeout(() => { const md = $('#modal'); if (md && window.MutationObserver) new MutationObserver(toastSpot).observe(md, { attributes: true, attributeFilter: ['hidden'] }); }, 0);
+function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && String(msg).length > 48)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
@@ -704,7 +707,7 @@ function render() {
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
-  document.body.classList.toggle('hasbar', !!$('#playbar'));
+  { const pb = $('#playbar'); document.body.classList.toggle('hasbar', !!pb); if (pb && pb.offsetHeight) document.documentElement.style.setProperty('--pbh', pb.offsetHeight + 'px'); }
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }

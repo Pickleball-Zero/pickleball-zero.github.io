@@ -967,7 +967,7 @@ function adminPlayers() {
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
   if (SINGLES()) h += `<div class="card" id="fixedteams"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Fixed teams are for doubles. This session plays singles (one player per side), so there are no partners to fix. Change the game type on the Settings tab before the first round to use them.</p></div>`;
-  else h += `<div class="card"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
+  else h += `<div class="card" id="teamscard"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${drawBar(free)}${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
   <div class="row"><select id="tm1" aria-label="Team player 1"><option value="">Player 1</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="tm2" aria-label="Team player 2"><option value="">Player 2</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn sm" data-act="team">Make team</button></div></div>`;
   const removed = S.players.filter(p => p.removed);
   if (removed.length) h += `<p class="small muted">Removed (kept for history): ${removed.map(p => esc(p.name)).join(', ')}</p>`;
@@ -1038,6 +1038,44 @@ function adminData() {
   <div class="card"><h2 style="margin-top:0">Danger zone</h2><div class="row"><button class="btn warn" data-act="reset">Reset games (keep players)</button><button class="btn bad" data-act="delete">Delete session from database</button></div></div>`;
 }
 
+// Draw teams: a blind draw of everyone checked in who has no partner yet. The preview saves nothing; Confirm saves every team at once.
+function drawBar(free) {
+  const n = free.length, off = S.ended || n < 2;
+  const why = S.ended ? 'This session has ended.' : n < 2 ? (n ? 'Only one player has no partner yet.' : 'Everyone checked in has a partner.') : n + ' checked-in players have no partner yet. Pairs them at random and leaves existing teams alone.';
+  return `<div class="row" id="drawbar"><button class="btn" data-act="drawTeams" ${off ? 'disabled aria-disabled="true"' : ''}>🎲 Draw teams</button><span class="small muted grow">${esc(why)}</span></div>`;
+}
+function openDrawTeams() {
+  const E = window.PLEngine; if (!E || !E.drawTeams) return;
+  const free = S.players.filter(p => p.active && !p.removed && !S.teams.some(t => t.p1 === p.id || t.p2 === p.id));
+  if (S.ended || free.length < 2) return toast(S.ended ? 'This session has ended. Reopen it to make changes.' : 'Fewer than 2 players are without a partner.');
+  const hasM = free.some(p => p.g === 'M'), hasF = free.some(p => p.g === 'F');
+  let mixed = hasM && hasF, res = null, busy = false;
+  const close = () => { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; };
+  const tag = id => { const g = P(id).g; return `<span class="pill">${g || '–'}</span>`; };
+  const modal = $('#modal'); modal.hidden = false;
+  const draw = () => { res = E.drawTeams(S, { mixed }); paint(); };
+  const paint = () => {
+    const n = res.pairs.length;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Draw teams"><h2 style="margin-top:0">Draw teams</h2>
+      <p class="small muted">A blind draw of the ${res.pool.length} checked-in players who have no partner. Teams already set stay as they are. Nothing is saved until you confirm.</p>
+      <label class="chk"><input type="checkbox" id="dtmixed" ${mixed ? 'checked' : ''}> Keep it mixed</label>
+      <p class="small muted" id="dtmixhint">${mixed ? 'Makes as many M + F teams as possible and pairs the rest together. Players with no gender set fill in where they fit. Set genders on the Players tab.' : (hasM && hasF ? 'Off: a fully random draw, so two men or two women can end up together.' : 'Off: add M and F genders on the Players tab to keep teams mixed.')}</p>
+      <ol class="dtlist" id="dtlist" style="padding-left:22px;margin:10px 0">${res.pairs.map(pr => `<li style="padding:5px 0"><b>${nm(pr[0])}</b> ${tag(pr[0])} &amp; <b>${nm(pr[1])}</b> ${tag(pr[1])}</li>`).join('')}</ol>
+      ${res.sitting ? `<p class="warnbox small" id="dtsit"><b>${nm(res.sitting)}</b> stays without a partner (odd number of players). Press Draw teams again when someone else arrives.</p>` : ''}
+      <p class="small muted" id="dtsum">${n} team${n === 1 ? '' : 's'}${mixed || (hasM && hasF) ? ', ' + res.mixedCount + ' mixed (M + F)' : ''}.</p>
+      <div id="dterr" class="warnbox" hidden></div>
+      <div class="row" style="margin-top:12px"><button class="btn grow" id="dtok" ${n ? '' : 'disabled'}>Confirm</button><button class="btn sec" id="dtredraw">🔀 Redraw</button><button class="btn sec" id="dtcancel">Cancel</button></div></div>`;
+    $('#dtmixed').onchange = e => { mixed = e.target.checked; draw(); };
+    $('#dtredraw').onclick = draw; $('#dtcancel').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
+    $('#dtok').onclick = async () => {
+      if (busy) return; busy = true; $('#dtok').disabled = true;
+      try { await act({ type: 'setTeams', pairs: res.pairs }, true); close(); toast(n + ' team' + (n === 1 ? '' : 's') + ' saved. Undo is on the Data tab.', 4000); }
+      catch (e) { busy = false; const b = $('#dterr'); if (b) { b.hidden = false; b.textContent = e.message; $('#dtok').disabled = false; } }
+    };
+    $('#dtok').focus();
+  };
+  draw();
+}
 async function applyCourts(courts) {
   if (S.ended) { toast('This session has ended. Reopen it to make changes.'); return; }
   const plan = window.PLEngine.courtChangePlan(S, courts);
@@ -1160,6 +1198,7 @@ function bindAdmin() {
 async function adminAct(k) {
   try {
     switch (k) {
+      case 'drawTeams': openDrawTeams(); break;
       case 'start': await act({ type: 'start' }); break;
       case 'advance': await act({ type: 'advance' }); window.scrollTo(0, 0); break;
       case 'advanceForce': if (confirm('Some games have no score. Mark them skipped and start the next round?')) { await act({ type: 'advance', force: true }); window.scrollTo(0, 0); } break;

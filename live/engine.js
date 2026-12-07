@@ -417,9 +417,51 @@ function leavePlayer(s, a, str) {
   s.log.push({ at: Date.now(), msg: p.name + ' left starting in round ' + from + ' with no replacement.' });
   regenUpcoming(s);
 }
+// ---------- Draw teams (blind draw of the players who have no partner yet)
+// Pool = checked-in, not removed, not on a fixed team. mixed (keep it mixed): as many M+F teams as possible (min(#M, #F));
+// the rest are "leftovers" = the extra players of the bigger gender plus players with no gender set. Players with no gender
+// complete the extra players first (so those teams can still turn out mixed), then extras of the same gender pair up, then
+// the remaining no-gender players pair together. With an odd pool the unpaired player is drawn at random from the leftovers,
+// so leaving someone out never costs an M+F team. Not mixed: fully random order, odd -> a random player sits out.
+// Returns { pairs, sitting (id or null), mixedCount, pool }; saves nothing.
+function drawTeams(s, o) {
+  o = o || {};
+  const rng = o.rng || Math.random;
+  const teamed = new Set(); (s.teams || []).forEach(tm => { teamed.add(tm.p1); teamed.add(tm.p2); });
+  const pool = s.players.filter(p => p.active && !p.removed && !teamed.has(p.id));
+  const sh = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  const pairs = []; let sitting = null;
+  const mk = (a, b) => pairs.push(rng() < 0.5 ? [a, b] : [b, a]);
+  if (!o.mixed) {
+    const l = sh(pool.map(p => p.id));
+    if (l.length % 2) sitting = l.pop();
+    for (let i = 0; i + 1 < l.length; i += 2) mk(l[i], l[i + 1]);
+  } else {
+    const M = sh(pool.filter(p => p.g === 'M').map(p => p.id)), F = sh(pool.filter(p => p.g === 'F').map(p => p.id)), U = sh(pool.filter(p => p.g !== 'M' && p.g !== 'F').map(p => p.id));
+    const k = Math.min(M.length, F.length);
+    for (let i = 0; i < k; i++) mk(M[i], F[i]);
+    let extra = (M.length > F.length ? M : F).slice(k);
+    let blanks = U.slice();
+    if ((extra.length + blanks.length) % 2) {
+      // odd: someone sits. Random among the leftovers, but only those whose absence leaves the fewest same-gender teams
+      // (an extra player sits before a no-gender player when that lets the blanks complete more teams).
+      const sameOf = (e, b) => e > b ? Math.floor((e - b) / 2) : 0;
+      const cand = sh(extra.map(id => ({ id, v: sameOf(extra.length - 1, blanks.length) })).concat(blanks.map(id => ({ id, v: sameOf(extra.length, blanks.length - 1) }))));
+      const best = Math.min(...cand.map(c => c.v)); sitting = cand.find(c => c.v === best).id;
+      extra = extra.filter(x => x !== sitting); blanks = blanks.filter(x => x !== sitting);
+    }
+    while (extra.length && blanks.length) mk(extra.pop(), blanks.pop());
+    while (extra.length >= 2) mk(extra.pop(), extra.pop());
+    while (blanks.length >= 2) mk(blanks.pop(), blanks.pop());
+  }
+  const g = id => (s.players.find(p => p.id === id) || {}).g;
+  const mixedCount = pairs.filter(pr => (g(pr[0]) === 'M' && g(pr[1]) === 'F') || (g(pr[0]) === 'F' && g(pr[1]) === 'M')).length;
+  return { pairs: sh(pairs), sitting, mixedCount, pool: pool.map(p => p.id) };
+}
+
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -487,6 +529,29 @@ function act(s, a, isAdmin) {
       if (!a.p1 || !a.p2 || a.p1 === a.p2) throw new Error('Pick two different players.');
       s.teams = s.teams.filter(tm => ![tm.p1, tm.p2].some(x => x === a.p1 || x === a.p2));
       s.teams.push({ id: rid(), p1: a.p1, p2: a.p2 }); regenUpcoming(s); break;
+    }
+    case 'setTeams': {
+      // Bulk fixed teams (Draw teams): every pair is checked first, then all are saved at once, so it is one change and one undo step.
+      if (isSingles(s)) throw new Error('Fixed teams are for doubles. This session plays singles.');
+      const pairs = Array.isArray(a.pairs) ? a.pairs : [];
+      if (!pairs.length) throw new Error('No teams to save.');
+      if (pairs.length > 150) throw new Error('Too many teams.');
+      const teamed = new Set(); (s.teams || []).forEach(tm => { teamed.add(tm.p1); teamed.add(tm.p2); });
+      const seen = new Set();
+      for (const pr of pairs) {
+        if (!Array.isArray(pr) || pr.length !== 2 || !pr[0] || !pr[1] || pr[0] === pr[1]) throw new Error('Pick two different players for every team.');
+        for (const id of pr) {
+          const p = s.players.find(x => x.id === id);
+          if (!p || p.removed) throw new Error('A player in the draw is no longer in the session. Draw again.');
+          if (!p.active) throw new Error(p.name + ' is checked out. Draw again.');
+          if (teamed.has(id)) throw new Error(p.name + ' already has a partner. Draw again.');
+          if (seen.has(id)) throw new Error(p.name + ' is in two teams. Draw again.');
+          seen.add(id);
+        }
+      }
+      pairs.forEach(pr => s.teams.push({ id: rid(), p1: pr[0], p2: pr[1] }));
+      s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Drew ' + pairs.length + ' fixed team' + (pairs.length === 1 ? '' : 's') + '.' });
+      regenUpcoming(s); break;
     }
     case 'unsetTeam': s.teams = s.teams.filter(tm => tm.id !== a.teamId); regenUpcoming(s); break;
     case 'setCourts': {
@@ -1017,6 +1082,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

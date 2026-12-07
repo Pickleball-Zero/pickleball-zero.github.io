@@ -1564,9 +1564,51 @@ function leavePlayer(s, a, str) {
   s.log.push({ at: Date.now(), msg: p.name + ' left starting in round ' + from + ' with no replacement.' });
   regenUpcoming(s);
 }
+// ---------- Draw teams (blind draw of the players who have no partner yet)
+// Pool = checked-in, not removed, not on a fixed team. mixed (keep it mixed): as many M+F teams as possible (min(#M, #F));
+// the rest are "leftovers" = the extra players of the bigger gender plus players with no gender set. Players with no gender
+// complete the extra players first (so those teams can still turn out mixed), then extras of the same gender pair up, then
+// the remaining no-gender players pair together. With an odd pool the unpaired player is drawn at random from the leftovers,
+// so leaving someone out never costs an M+F team. Not mixed: fully random order, odd -> a random player sits out.
+// Returns { pairs, sitting (id or null), mixedCount, pool }; saves nothing.
+function drawTeams(s, o) {
+  o = o || {};
+  const rng = o.rng || Math.random;
+  const teamed = new Set(); (s.teams || []).forEach(tm => { teamed.add(tm.p1); teamed.add(tm.p2); });
+  const pool = s.players.filter(p => p.active && !p.removed && !teamed.has(p.id));
+  const sh = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; };
+  const pairs = []; let sitting = null;
+  const mk = (a, b) => pairs.push(rng() < 0.5 ? [a, b] : [b, a]);
+  if (!o.mixed) {
+    const l = sh(pool.map(p => p.id));
+    if (l.length % 2) sitting = l.pop();
+    for (let i = 0; i + 1 < l.length; i += 2) mk(l[i], l[i + 1]);
+  } else {
+    const M = sh(pool.filter(p => p.g === 'M').map(p => p.id)), F = sh(pool.filter(p => p.g === 'F').map(p => p.id)), U = sh(pool.filter(p => p.g !== 'M' && p.g !== 'F').map(p => p.id));
+    const k = Math.min(M.length, F.length);
+    for (let i = 0; i < k; i++) mk(M[i], F[i]);
+    let extra = (M.length > F.length ? M : F).slice(k);
+    let blanks = U.slice();
+    if ((extra.length + blanks.length) % 2) {
+      // odd: someone sits. Random among the leftovers, but only those whose absence leaves the fewest same-gender teams
+      // (an extra player sits before a no-gender player when that lets the blanks complete more teams).
+      const sameOf = (e, b) => e > b ? Math.floor((e - b) / 2) : 0;
+      const cand = sh(extra.map(id => ({ id, v: sameOf(extra.length - 1, blanks.length) })).concat(blanks.map(id => ({ id, v: sameOf(extra.length, blanks.length - 1) }))));
+      const best = Math.min(...cand.map(c => c.v)); sitting = cand.find(c => c.v === best).id;
+      extra = extra.filter(x => x !== sitting); blanks = blanks.filter(x => x !== sitting);
+    }
+    while (extra.length && blanks.length) mk(extra.pop(), blanks.pop());
+    while (extra.length >= 2) mk(extra.pop(), extra.pop());
+    while (blanks.length >= 2) mk(blanks.pop(), blanks.pop());
+  }
+  const g = id => (s.players.find(p => p.id === id) || {}).g;
+  const mixedCount = pairs.filter(pr => (g(pr[0]) === 'M' && g(pr[1]) === 'F') || (g(pr[0]) === 'F' && g(pr[1]) === 'M')).length;
+  return { pairs: sh(pairs), sitting, mixedCount, pool: pool.map(p => p.id) };
+}
+
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -1634,6 +1676,29 @@ function act(s, a, isAdmin) {
       if (!a.p1 || !a.p2 || a.p1 === a.p2) throw new Error('Pick two different players.');
       s.teams = s.teams.filter(tm => ![tm.p1, tm.p2].some(x => x === a.p1 || x === a.p2));
       s.teams.push({ id: rid(), p1: a.p1, p2: a.p2 }); regenUpcoming(s); break;
+    }
+    case 'setTeams': {
+      // Bulk fixed teams (Draw teams): every pair is checked first, then all are saved at once, so it is one change and one undo step.
+      if (isSingles(s)) throw new Error('Fixed teams are for doubles. This session plays singles.');
+      const pairs = Array.isArray(a.pairs) ? a.pairs : [];
+      if (!pairs.length) throw new Error('No teams to save.');
+      if (pairs.length > 150) throw new Error('Too many teams.');
+      const teamed = new Set(); (s.teams || []).forEach(tm => { teamed.add(tm.p1); teamed.add(tm.p2); });
+      const seen = new Set();
+      for (const pr of pairs) {
+        if (!Array.isArray(pr) || pr.length !== 2 || !pr[0] || !pr[1] || pr[0] === pr[1]) throw new Error('Pick two different players for every team.');
+        for (const id of pr) {
+          const p = s.players.find(x => x.id === id);
+          if (!p || p.removed) throw new Error('A player in the draw is no longer in the session. Draw again.');
+          if (!p.active) throw new Error(p.name + ' is checked out. Draw again.');
+          if (teamed.has(id)) throw new Error(p.name + ' already has a partner. Draw again.');
+          if (seen.has(id)) throw new Error(p.name + ' is in two teams. Draw again.');
+          seen.add(id);
+        }
+      }
+      pairs.forEach(pr => s.teams.push({ id: rid(), p1: pr[0], p2: pr[1] }));
+      s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Drew ' + pairs.length + ' fixed team' + (pairs.length === 1 ? '' : 's') + '.' });
+      regenUpcoming(s); break;
     }
     case 'unsetTeam': s.teams = s.teams.filter(tm => tm.id !== a.teamId); regenUpcoming(s); break;
     case 'setCourts': {
@@ -2164,7 +2229,7 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3292,7 +3357,7 @@ function adminPlayers() {
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
   if (SINGLES()) h += `<div class="card" id="fixedteams"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Fixed teams are for doubles. This session plays singles (one player per side), so there are no partners to fix. Change the game type on the Settings tab before the first round to use them.</p></div>`;
-  else h += `<div class="card"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
+  else h += `<div class="card" id="teamscard"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${drawBar(free)}${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
   <div class="row"><select id="tm1" aria-label="Team player 1"><option value="">Player 1</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="tm2" aria-label="Team player 2"><option value="">Player 2</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn sm" data-act="team">Make team</button></div></div>`;
   const removed = S.players.filter(p => p.removed);
   if (removed.length) h += `<p class="small muted">Removed (kept for history): ${removed.map(p => esc(p.name)).join(', ')}</p>`;
@@ -3363,6 +3428,44 @@ function adminData() {
   <div class="card"><h2 style="margin-top:0">Danger zone</h2><div class="row"><button class="btn warn" data-act="reset">Reset games (keep players)</button><button class="btn bad" data-act="delete">Delete session from database</button></div></div>`;
 }
 
+// Draw teams: a blind draw of everyone checked in who has no partner yet. The preview saves nothing; Confirm saves every team at once.
+function drawBar(free) {
+  const n = free.length, off = S.ended || n < 2;
+  const why = S.ended ? 'This session has ended.' : n < 2 ? (n ? 'Only one player has no partner yet.' : 'Everyone checked in has a partner.') : n + ' checked-in players have no partner yet. Pairs them at random and leaves existing teams alone.';
+  return `<div class="row" id="drawbar"><button class="btn" data-act="drawTeams" ${off ? 'disabled aria-disabled="true"' : ''}>🎲 Draw teams</button><span class="small muted grow">${esc(why)}</span></div>`;
+}
+function openDrawTeams() {
+  const E = window.PLEngine; if (!E || !E.drawTeams) return;
+  const free = S.players.filter(p => p.active && !p.removed && !S.teams.some(t => t.p1 === p.id || t.p2 === p.id));
+  if (S.ended || free.length < 2) return toast(S.ended ? 'This session has ended. Reopen it to make changes.' : 'Fewer than 2 players are without a partner.');
+  const hasM = free.some(p => p.g === 'M'), hasF = free.some(p => p.g === 'F');
+  let mixed = hasM && hasF, res = null, busy = false;
+  const close = () => { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; };
+  const tag = id => { const g = P(id).g; return `<span class="pill">${g || '–'}</span>`; };
+  const modal = $('#modal'); modal.hidden = false;
+  const draw = () => { res = E.drawTeams(S, { mixed }); paint(); };
+  const paint = () => {
+    const n = res.pairs.length;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Draw teams"><h2 style="margin-top:0">Draw teams</h2>
+      <p class="small muted">A blind draw of the ${res.pool.length} checked-in players who have no partner. Teams already set stay as they are. Nothing is saved until you confirm.</p>
+      <label class="chk"><input type="checkbox" id="dtmixed" ${mixed ? 'checked' : ''}> Keep it mixed</label>
+      <p class="small muted" id="dtmixhint">${mixed ? 'Makes as many M + F teams as possible and pairs the rest together. Players with no gender set fill in where they fit. Set genders on the Players tab.' : (hasM && hasF ? 'Off: a fully random draw, so two men or two women can end up together.' : 'Off: add M and F genders on the Players tab to keep teams mixed.')}</p>
+      <ol class="dtlist" id="dtlist" style="padding-left:22px;margin:10px 0">${res.pairs.map(pr => `<li style="padding:5px 0"><b>${nm(pr[0])}</b> ${tag(pr[0])} &amp; <b>${nm(pr[1])}</b> ${tag(pr[1])}</li>`).join('')}</ol>
+      ${res.sitting ? `<p class="warnbox small" id="dtsit"><b>${nm(res.sitting)}</b> stays without a partner (odd number of players). Press Draw teams again when someone else arrives.</p>` : ''}
+      <p class="small muted" id="dtsum">${n} team${n === 1 ? '' : 's'}${mixed || (hasM && hasF) ? ', ' + res.mixedCount + ' mixed (M + F)' : ''}.</p>
+      <div id="dterr" class="warnbox" hidden></div>
+      <div class="row" style="margin-top:12px"><button class="btn grow" id="dtok" ${n ? '' : 'disabled'}>Confirm</button><button class="btn sec" id="dtredraw">🔀 Redraw</button><button class="btn sec" id="dtcancel">Cancel</button></div></div>`;
+    $('#dtmixed').onchange = e => { mixed = e.target.checked; draw(); };
+    $('#dtredraw').onclick = draw; $('#dtcancel').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
+    $('#dtok').onclick = async () => {
+      if (busy) return; busy = true; $('#dtok').disabled = true;
+      try { await act({ type: 'setTeams', pairs: res.pairs }, true); close(); toast(n + ' team' + (n === 1 ? '' : 's') + ' saved. Undo is on the Data tab.', 4000); }
+      catch (e) { busy = false; const b = $('#dterr'); if (b) { b.hidden = false; b.textContent = e.message; $('#dtok').disabled = false; } }
+    };
+    $('#dtok').focus();
+  };
+  draw();
+}
 async function applyCourts(courts) {
   if (S.ended) { toast('This session has ended. Reopen it to make changes.'); return; }
   const plan = window.PLEngine.courtChangePlan(S, courts);
@@ -3485,6 +3588,7 @@ function bindAdmin() {
 async function adminAct(k) {
   try {
     switch (k) {
+      case 'drawTeams': openDrawTeams(); break;
       case 'start': await act({ type: 'start' }); break;
       case 'advance': await act({ type: 'advance' }); window.scrollTo(0, 0); break;
       case 'advanceForce': if (confirm('Some games have no score. Mark them skipped and start the next round?')) { await act({ type: 'advance', force: true }); window.scrollTo(0, 0); } break;

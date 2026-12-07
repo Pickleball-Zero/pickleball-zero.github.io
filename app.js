@@ -792,7 +792,7 @@ function openScore(mid) {
   if (m.kind !== 'cutthroat' && (m.bestOf || 1) > 1) return openSeries(mid);
   const admin = route.view === 'admin';
   const ct = m.kind === 'cutthroat';
-  $('#toast').classList.remove('show');
+  { const t = $('#toast'); t.classList.remove('show'); t.classList.add('top'); } // a fading toast must not sit over Save
   const modal = $('#modal'); modal.hidden = false;
   const side = (lbl, val, id) => `<div class="side"><div class="nm">${lbl}</div><div class="score-chips" role="group" aria-label="Set score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" class="chip-set" data-set="${id}" data-v="11" aria-label="Set score to 11">+11</button><button type="button" class="chip-set" data-set="${id}" data-v="6" aria-label="Set score to 6">+6</button></div><div class="stepper"><button type="button" data-step="${id}" data-d="-1" aria-label="minus 1">−1</button><input id="${id}" type="number" inputmode="numeric" min="0" max="99" value="${val}" aria-label="score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" data-step="${id}" data-d="1" aria-label="plus 1">+1</button></div></div>`;
   const sides = ct ? '<div class="scorer">' + m.t1.map((id, i) => side(nm(id), m.scores ? m.scores[i] : 0, 'sc' + i)).join('') + '</div>' : quickPickHTML(m, m.s1 ?? 0, m.s2 ?? 0);
@@ -897,7 +897,7 @@ function scoreSideHTML(lbl, val, id) {
 function openSeries(mid) {
   const find = () => { for (const rr of S.rounds) for (const mm of rr.matches) if (mm.id === mid) return { r: rr, m: mm }; return {}; };
   const admin = route.view === 'admin';
-  $('#toast').classList.remove('show');
+  { const t = $('#toast'); t.classList.remove('show'); t.classList.add('top'); } // a fading toast must not sit over Save
   const modal = $('#modal'); modal.hidden = false;
   const close = () => { modal.hidden = true; modal.innerHTML = ''; };
   const draw = () => {

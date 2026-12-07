@@ -1416,7 +1416,7 @@ function renderHome() {
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device only, and you can remove them anytime.</p></div>
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices, an encrypted copy of what you organize that only your linked devices can read), and you can remove them anytime.</p></div>
   ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
   bindMineList();
   if (syncOn()) window.PLSync.bindHome();

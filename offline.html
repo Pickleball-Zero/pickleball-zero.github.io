@@ -390,6 +390,17 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .upbanner .btn{background:#1d1600;color:#fff;border-color:#1d1600}
 .selfcard #selfstate{margin-top:0}
 
+/* Weak signal: waiting scores and the no-signal note */
+.outbox,.offnote{border-radius:12px;padding:10px 12px;margin:8px 0;font-size:15px}
+.outbox{background:var(--warnbg);border:2px dashed var(--warn)}
+.outbox ul{margin:6px 0 8px;padding-left:20px}
+.offnote{background:var(--chip);border-left:5px solid var(--muted)}
+.qpill{margin-left:4px}
+
+/* Toasts on pages without the phone bar sit inside the page header (left of the Live dot and theme button) */
+.toast.hdr{top:calc(env(safe-area-inset-top) + 5px);bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 150px));font-size:14px;padding:9px 12px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+@media (max-width:700px){.toast.hdr{left:10px;transform:none;max-width:calc(100% - 140px)}}
+
 </style>
 </head>
 <body>
@@ -2672,9 +2683,9 @@ function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
 // A toast shown while a dialog is open sits at the top; once the dialog closes it drops back to its usual place (docked in the phone bar).
-const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (t) t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && (t.textContent || '').length > 48)); };
+const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (!t) return; const dlg = !!(md && !md.hidden), bar = document.body.classList.contains('hasbar') && innerWidth <= 700; t.classList.toggle('top', dlg || (bar && (t.textContent || '').length > 48)); t.classList.toggle('hdr', !dlg && !bar); };
 setTimeout(() => { const md = $('#modal'); if (md && window.MutationObserver) new MutationObserver(toastSpot).observe(md, { attributes: true, attributeFilter: ['hidden'] }); }, 0);
-function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden) || (document.body.classList.contains('hasbar') && innerWidth <= 700 && String(msg).length > 48)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; toastSpot(); t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
@@ -2866,7 +2877,7 @@ async function load() {
   try {
     const j = await api('/api/s/' + id);
     if (!routeStill(id, view)) return 'stale';
-    setState(j); $('#live').className = 'live ' + (sseOK ? 'on' : '');
+    netUp(); setState(j); saveLast(j); $('#live').className = 'live ' + (sseOK ? 'on' : ''); if (REMOTE) flushOutbox();
     if (S && (view === 'admin' || view === 'player' || view === 'watch')) {
       rememberSession(id, view === 'admin' ? KEY : null, S.name, view === 'admin' ? 'organizer' : view === 'watch' ? 'spectator' : 'player', view === 'player' ? route.pcode : null);
     }
@@ -2896,6 +2907,7 @@ async function load() {
       stopLive(); return 'forbidden';
     }
     const msg = (e && e.message) || 'No connection. Check your signal and try again.';
+    if (e.status === 0 && REMOTE) { netDown(); if (!(S && S.id === route.id)) { const c = lastState(route.id); if (c) { setState(c); $('#live').className = 'live off'; return 'offline'; } } }
     if (S && S.id === route.id) { $('#live').className = 'live off'; return 'error'; }
     app.innerHTML = `<div class="card"><h1>Couldn’t load this session</h1><p>${esc(msg)}</p><div class="row" style="margin-top:12px"><button type="button" class="btn" id="loadretry">Try again</button><a class="btn sec" href="${HOME}">Go home</a></div></div>`;
     $('#loadretry').onclick = () => { load().then(st => { if (st === 'ok' && route.view !== 'print') startLive(); }); };
@@ -2961,11 +2973,93 @@ async function releaseOrphanClaims() {
   for (const pid of gone) { try { await window.PLRemote.rpc('pl_release_claim', { p_id: route.id, p_key: KEY, p_player_id: pid }); } catch (e) { } }
   load();
 }
+// ---------- WEAK SIGNAL (live version). A single-game score entered with no connection is kept on this phone (local
+// storage, without any keys or tokens) and sent when the signal returns, with the same authorization as a normal save
+// (the organizer link or this phone's player code + claim token, read again at send time). If the score on the server
+// changed meanwhile, nothing is overwritten: the phone shows both and asks. The last loaded session is kept so the page
+// can open with no signal (with the app files cached by sw.js).
+const OUTBOX = 'pz-outbox';
+const BUILD_V = ((document.querySelector('meta[name=pz-build]') || {}).content || '0').replace(/[^0-9]/g, '') || '0';
+let netIsDown = false;
+function netDown() { if (!netIsDown) { netIsDown = true; if (S) render(); } }
+function netUp() { if (netIsDown) { netIsDown = false; if (S) { S.offlineAt = null; render(); } } }
+const outbox = () => { const v = LS.get(OUTBOX, []); return Array.isArray(v) ? v : []; };
+const saveOutbox = v => LS.set(OUTBOX, v.slice(-50));
+const queueable = a => a && (a.type === 'score' || a.type === 'setScoreAdmin') && !Array.isArray(a.games) && !!(route && route.id);
+const myBox = () => S && route ? outbox().filter(x => x.sid === S.id && x.view === route.view) : [];
+function enqueue(a) {
+  const x = Object.assign({}, a); delete x.code; delete x.token;
+  let court = '?'; for (const r of S.rounds) for (const m of r.matches) if (m.id === a.matchId) court = m.court;
+  const label = Array.isArray(a.scores) ? a.scores.join('–') : a.s1 + '–' + a.s2;
+  saveOutbox(outbox().filter(y => !(y.sid === route.id && y.view === route.view && y.a.matchId === a.matchId)).concat([{ qid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), sid: route.id, view: route.view, a: x, court, label, at: Date.now() }]));
+}
+const sameScore = (a, m) => m && m.status === 'final' && (Array.isArray(a.scores) ? JSON.stringify(a.scores) === JSON.stringify(m.scores) : m.s1 === a.s1 && m.s2 === a.s2);
+const scoreText = m => Array.isArray(m.scores) ? m.scores.join('–') : m.s1 + '–' + m.s2;
+let flushing = false;
+async function flushOutbox() {
+  if (flushing || !REMOTE || !S || !route || !route.id || !myBox().some(x => !x.state)) return;
+  flushing = true; let sent = 0;
+  const upd = (qid, f) => saveOutbox(outbox().map(y => y.qid === qid ? f(y) : y).filter(Boolean));
+  try {
+    let v; try { v = await api('/api/s/' + route.id); netUp(); } catch (e) { if (e.status === 0) netDown(); return; }
+    setState(v);
+    for (const it of myBox().filter(x => !x.state)) {
+      let m = null; for (const r of S.rounds) for (const mm of r.matches) if (mm.id === it.a.matchId) m = mm;
+      if (!m) { upd(it.qid, y => Object.assign(y, { state: 'failed', msg: 'That game is no longer on the schedule.' })); continue; }
+      if (sameScore(it.a, m)) { upd(it.qid, () => null); continue; }
+      if ((m.at || null) !== (it.a.baseAt || null)) { upd(it.qid, y => Object.assign(y, { state: 'conflict', theirs: scoreText(m), theirsBy: m.by || '', theirsAt: m.at || null, theirsFinal: m.status === 'final' })); continue; }
+      const a = Object.assign({}, it.a);
+      if (a.type === 'score') { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
+      try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); setState(j); upd(it.qid, () => null); sent++; }
+      catch (e) {
+        if (e.status === 0) { netDown(); break; }
+        if (e.status === 409) { const c = (e.data && e.data.current) || {}; upd(it.qid, y => Object.assign(y, { state: 'conflict', theirs: c.s1 != null || c.scores ? scoreText(c) : '?', theirsBy: c.by || '', theirsAt: c.at || null, theirsFinal: true })); }
+        else upd(it.qid, y => Object.assign(y, { state: 'failed', msg: e.message }));
+      }
+    }
+    if (sent) toast(sent === 1 ? 'Waiting score sent ✓' : sent + ' waiting scores sent ✓');
+  } finally { flushing = false; render(); }
+}
+function outboxHTML() {
+  const box = myBox(); if (!box.length && !netIsDown) return '';
+  const wait = box.filter(x => !x.state), conf = box.filter(x => x.state === 'conflict'), bad = box.filter(x => x.state === 'failed');
+  let h = '';
+  if (netIsDown) h += `<div class="offnote" id="offlinenote" role="status">📴 <b>No signal.</b> ${S && S.offlineAt ? 'Showing what this phone last saw (' + esc(new Date(S.offlineAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + '). ' : ''}Scores you enter are kept on this phone and sent when the signal is back.</div>`;
+  if (wait.length) h += `<div class="outbox" id="outbox" role="status">⏳ <b>${wait.length} score${wait.length === 1 ? '' : 's'} waiting to send</b><ul>${wait.map(x => `<li>Court ${esc(x.court)}: ${esc(x.label)}</li>`).join('')}</ul><button type="button" class="btn sec sm" data-outretry>Try now</button></div>`;
+  conf.forEach(x => { h += `<div class="warnbox outconf" data-outconf="${esc(x.qid)}">⚠️ <b>Court ${esc(x.court)}:</b> you entered <b>${esc(x.label)}</b> with no signal, but ${x.theirsFinal ? '<b>' + esc(x.theirs) + '</b> was entered meanwhile' + (x.theirsBy ? ' by ' + esc(x.theirsBy) : '') : 'the game changed meanwhile'}. Nothing was overwritten.<div class="row" style="margin-top:8px"><button type="button" class="btn warn sm" data-outmine="${esc(x.qid)}">Use mine (${esc(x.label)})</button><button type="button" class="btn sec sm" data-outtheirs="${esc(x.qid)}">Keep ${x.theirsFinal ? esc(x.theirs) : 'theirs'}</button></div></div>`; });
+  bad.forEach(x => { h += `<div class="warnbox outfail" data-outfail="${esc(x.qid)}">Court ${esc(x.court)}: your ${esc(x.label)} was not saved. ${esc(x.msg || '')} <button type="button" class="btn sec sm" data-outtheirs="${esc(x.qid)}">Dismiss</button></div>`; });
+  return h;
+}
+const qPill = m => { const x = myBox().find(y => y.a.matchId === m.id && !y.state); return x ? ` <span class="pill warn qpill">⏳ ${esc(x.label)} waiting to send</span>` : ''; };
+// last loaded state, so the page can open with no signal (no keys: the state never holds them)
+const LASTS = 'pz-lasts';
+function saveLast(j) { try { if (!REMOTE || !j || !j.id) return; const o = JSON.parse(JSON.stringify(j)); delete o.adminKey; LS.set('pz-last-' + j.id, { at: Date.now(), s: o }); const l = [j.id].concat(LS.get(LASTS, []).filter(x => x !== j.id)); l.slice(4).forEach(id => lsDel('pz-last-' + id)); LS.set(LASTS, l.slice(0, 4)); } catch (e) { } }
+function lastState(id) { const c = LS.get('pz-last-' + id, null); return c && c.s && c.s.id === id ? Object.assign(c.s, { offlineAt: c.at }) : null; }
+if (REMOTE) {
+  window.addEventListener('online', () => { netUp(); flushOutbox(); });
+  window.addEventListener('offline', () => netDown());
+  setInterval(() => { if (myBox().some(x => !x.state) && document.visibilityState === 'visible') flushOutbox(); }, 8000);
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js?v=' + BUILD_V).then(() => navigator.serviceWorker.ready).then(cacheShell).catch(() => { });
+  }
+}
+// The page itself fills the app-shell cache (same-origin files of this version only; never the database).
+async function cacheShell() {
+  if (!window.caches) return;
+  const urls = [location.pathname].concat([...document.querySelectorAll('script[src], link[rel=stylesheet][href], link[rel=icon][href], link[rel=manifest][href]')].map(e => e.src || e.href)).filter(u => new URL(u, location.href).origin === location.origin);
+  const c = await caches.open('pz-live-shell-' + BUILD_V);
+  await Promise.all(urls.map(u => c.add(new Request(u, { cache: 'no-store' })).catch(() => { })));
+  const keep = new Set(urls.map(u => new URL(u, location.href).href));
+  for (const k of await c.keys()) if (!keep.has(k.url) && !/version\.json/.test(k.url)) c.delete(k);
+}
 async function act(a, quiet) {
   if (a && a.type === 'score' && !a.me && route && route.id) { const who = me(); if (who) a.me = who; }
   if (REMOTE && a && a.type === 'score' && route && route.id) { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
-  try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); setState(j); if (!quiet) toast('Saved'); return j; }
-  catch (e) { if (e.status === 409) throw e; toast(e.message, 4500); if (REMOTE && e.status === 403 && route.view === 'player') recheckClaim(); throw e; }
+  try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); netUp(); setState(j); if (!quiet) toast('Saved'); return j; }
+  catch (e) {
+    if (e.status === 0 && REMOTE) netDown();
+    if (e.status === 0 && REMOTE && queueable(a)) { enqueue(a); render(); return { queued: true }; }
+    if (e.status === 409) throw e; toast(e.message, 4500); if (REMOTE && e.status === 403 && route.view === 'player') recheckClaim(); throw e; }
 }
 
 // ---------- helpers
@@ -3211,7 +3305,7 @@ function courtCard(r, m, opts = {}) {
   } else if (m.status === 'skipped') foot = `<span class="pill warn">Skipped</span>`;
   if (fin || (m.hist && m.hist.length)) foot += histHTML(m, opts);
   const tag = edited ? ` <button type="button" class="pill edited" data-hist="${esc(m.id)}" aria-label="This score was edited. Show history">Edited</button>` : '';
-  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}${tag}</span></div>${body}${foot}</div>`;
+  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}${tag}${REMOTE ? qPill(m) : ''}</span></div>${body}${foot}</div>`;
 }
 function sittingBox(r, label = 'Sitting out / sub') {
   if (!r.sitting || !r.sitting.length) return '';
@@ -3339,7 +3433,8 @@ function render() {
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
-  { const pb = $('#playbar'); document.body.classList.toggle('hasbar', !!pb); if (pb && pb.offsetHeight) document.documentElement.style.setProperty('--pbh', pb.offsetHeight + 'px'); }
+  { const pb = $('#playbar'); document.body.classList.toggle('hasbar', !!pb); toastSpot(); if (pb && pb.offsetHeight) document.documentElement.style.setProperty('--pbh', pb.offsetHeight + 'px'); }
+  if (REMOTE && (route.view === 'admin' || route.view === 'player') && !$('#outboxwrap')) { const ob = outboxHTML(); if (ob) app.insertAdjacentHTML('afterbegin', `<div id="outboxwrap">${ob}</div>`); }
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }
@@ -3502,7 +3597,7 @@ function openScore(mid) {
     const a = { type: admin ? 'setScoreAdmin' : 'score', matchId: m.id, by: admin ? 'Organizer' : (me() ? P(me()).name : 'Player'), baseAt: over ? over : baseAt };
     if (ct) a.scores = [0, 1, 2].map(i => +$('#sc' + i).value); else { a.s1 = +$('#sc0').value; a.s2 = +$('#sc1').value; a.capped = $('#capped').checked; if (admin) a.force = $('#force').checked; }
     const btn = $('#scsave'); btn.disabled = true;
-    try { await act(a, true); toast('Score saved ✓'); close(); }
+    try { const j = await act(a, true); toast(j && j.queued ? 'No signal: score kept on this phone, it sends by itself' : 'Score saved ✓', j && j.queued ? 4000 : 2600); close(); }
     catch (e) {
       btn.disabled = false;
       const box = $('#scerr'); box.hidden = false;
@@ -3629,6 +3724,9 @@ function openSeries(mid) {
   draw();
 }
 document.addEventListener('click', e => {
+  { const b = e.target.closest('[data-outretry]'); if (b) { flushOutbox(); return; } }
+  { const b = e.target.closest('[data-outtheirs]'); if (b) { saveOutbox(outbox().filter(y => y.qid !== b.dataset.outtheirs)); render(); return; } }
+  { const b = e.target.closest('[data-outmine]'); if (b) { saveOutbox(outbox().map(y => y.qid === b.dataset.outmine ? Object.assign(y, { state: null, a: Object.assign(y.a, { baseAt: y.theirsAt }) }) : y)); flushOutbox(); return; } }
   { const ud = e.target.closest('[data-updismiss]'); if (ud) { upDismissed = ud.dataset.updismiss; render(); return; } }
   { const sf = e.target.closest('[data-self]'); if (sf) { selfAct(sf.dataset.self); return; } }
   if (e.target.closest('[data-copyres]')) { copyResults(); return; }
@@ -4383,7 +4481,7 @@ function bootLoad() {
       rememberSession(route.id, route.view === 'admin' ? KEY : null, S.name, route.view === 'admin' ? 'organizer' : route.view === 'watch' ? 'spectator' : 'player', route.view === 'player' ? route.pcode : null,
         { date: S.date || null, time: S.time || null, ended: !!S.ended, started: S.rounds.some(r => r.status !== 'upcoming') });
     }
-    if (st === 'ok' && route.view !== 'print') startLive();
+    if ((st === 'ok' || st === 'offline' || st === 'error') && route.view !== 'print') startLive(); // offline/error: polling reconnects when the signal is back
     let notes = null;
     try { notes = JSON.parse(sessionStorage.getItem('pz-import-notes') || 'null'); sessionStorage.removeItem('pz-import-notes'); } catch (e) { }
     if (!notes && S && S.importNotes) notes = S.importNotes;

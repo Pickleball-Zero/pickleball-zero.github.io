@@ -425,6 +425,12 @@ window.PL_LOCAL = true;
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function shuffle(arr, rng) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const pk = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+// Ladder family: every format that places players by court (winners up, losers down). They share court positions, so a
+// mid-session switch between them keeps everyone on the court they earned. They differ only in how a court splits into teams:
+//   ladder    = Up & down ladder: partners usually split (repeating last round's partner is avoided, not forbidden)
+//   discovery = Discovery ladder (doubles): winning teams stay together and move up, losing teams split and move down
+const LADDERS = ['ladder', 'discovery'];
+const isLadder = f => LADDERS.includes(f);
 
 // History from rounds that are done or playing (medal rounds excluded from sit fairness).
 function buildHistory(session, upToRoundIndex) {
@@ -492,7 +498,7 @@ function generateRound(opts) {
   const S = N - 4 * full - small;
   const eff = id => history.eff.get(id) || 0;
   const played = id => history.played.get(id) || 0;
-  if (mode === 'regular' && (settings.format === 'ladder' || settings.format === 'swiss')) {
+  if (mode === 'regular' && (isLadder(settings.format) || settings.format === 'swiss')) {
     const res = structuredRound({ opts, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, history, notes });
     if (res) return res;
   }
@@ -583,6 +589,7 @@ function singlesRound(opts) {
   const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
   const anyGames = st.some(x => x.gp > 0);
   let fmt = mode === 'bonus' ? 'bonus' : (settings.format || 'rotate');
+  if (isLadder(fmt)) fmt = 'ladder'; // singles has no partners to keep or split: the Discovery ladder plays as the Up & down ladder
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.some(m => m.kind === 'singles'));
   if (fmt === 'ladder' && !ladderRounds.length && !anyGames) fmt = 'rotate'; // first ladder round: random draw
   if (fmt === 'swiss' && !anyGames) fmt = 'rotate';
@@ -785,9 +792,70 @@ function ladderKeys(ids, ladderRounds, courts, rankOf, inherit) {
   }
   return keys;
 }
+// Discovery ladder: the cost of splitting one court's four players into two teams (added to bestSplit's usual
+// repeat-partner and gender costs). Court placement is the regular ladder's; only who partners whom changes.
+//  - "Last round's partner" comes from the previous regular or bonus round (any format), so the rule holds right after a switch.
+//  - A substitute takes over the leaver's spot: their last partner, result and direction (opts.inherit).
+//  - Fixed teams (teams mode) always stay together and move as a unit, as in the Up & down ladder; the rules apply to everyone else.
+// How each player arrived comes from the last ladder-family round (only when that was the previous round):
+//   up = won and moved up a court, stay = won on the top court or lost on the bottom court, down = lost and moved down.
+//  - A losing team never stays together (10000).
+//  - A winning team stays together (splitting it costs 5000) unless its court also gets a player who lost and moved down from
+//    the court above (a middle court): then the winners split too (keeping them costs 5000) and pair with the down-movers.
+//    The top court never gets down-movers, so top winners and the winners joining them stay intact. With 2 courts winners
+//    therefore never split; the bottom court pairs each top-court loser with a bottom-court loser.
+//  - Two down-movers on one team costs 300, so each down-mover partners an up-mover (middle court) or a stayer (bottom court).
+//  - One doubles court only: the losers must split, which can only happen if the winners split too, so both split.
+//  - Anyone without a scored ladder game last round (back from a sit, new, off the small court, unscored or tied match, or
+//    the previous round was another format) just avoids last round's partner (400), as in the Up & down ladder.
+function ladderSplitCost(ladderRounds, lastRound, inherit, teamOf) {
+  const prevP = new Map(), seen = new Set();
+  if (lastRound) for (const m of lastRound.matches || []) {
+    [...m.t1, ...m.t2].forEach(id => seen.add(id));
+    if (m.kind === 'doubles') { prevP.set(m.t1[0], m.t1[1]); prevP.set(m.t1[1], m.t1[0]); prevP.set(m.t2[0], m.t2[1]); prevP.set(m.t2[1], m.t2[0]); }
+  }
+  const alias = id => (!seen.has(id) && inherit && inherit[id]) ? inherit[id] : id;
+  const prev = (a, b) => { const x = prevP.get(alias(a)); return x != null && x === alias(b); };
+  const fixed = t => teamOf.has(t[0]) && teamOf.get(t[0]) === t[1];
+  const role = new Map();
+  const lr = ladderRounds.length ? ladderRounds[ladderRounds.length - 1] : null;
+  if (lr && lastRound && lr.id === lastRound.id) {
+    const ds = sortedDoubles(lr), P = ds.length;
+    ds.forEach((m, i) => {
+      if (m.status !== 'final' || m.s1 === m.s2) return;
+      const w = m.s1 > m.s2 ? m.t1 : m.t2, l = m.s1 > m.s2 ? m.t2 : m.t1;
+      w.forEach(id => role.set(id, { won: true, dir: i === 0 ? 'stay' : 'up' }));
+      l.forEach(id => role.set(id, { won: false, dir: i === P - 1 ? 'stay' : 'down' }));
+    });
+  }
+  const rl = id => role.get(alias(id)) || null;
+  const isDown = id => { const r = rl(id); return !!r && r.dir === 'down'; };
+  const winTeam = (a, b) => prev(a, b) && rl(a) && rl(a).won && rl(b) && rl(b).won;
+  return (p, q) => {
+    const all = p.concat(q), hasDown = all.some(isDown);
+    let c = 0;
+    for (const t of [p, q]) {
+      if (fixed(t)) continue;
+      const [a, b] = t;
+      if (prev(a, b)) {
+        const ra = rl(a), rb = rl(b);
+        if (ra && rb && !ra.won && !rb.won) c += 10000; // a losing team stays together
+        else if (winTeam(a, b)) c += hasDown ? 5000 : 0; // winners kept on a middle court must split
+        else c += 400;
+      }
+      if (isDown(a) && isDown(b)) c += 300;
+    }
+    // a winning team that arrived together was split although this court has no down-movers
+    if (!hasDown) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j];
+      if (winTeam(a, b) && !(p.includes(a) && p.includes(b)) && !(q.includes(a) && q.includes(b))) c += 5000;
+    }
+    return c;
+  };
+}
 function structuredRound(c) {
   const { opts, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, history, notes } = c;
-  const fmt = opts.settings.format;
+  const fmt = opts.settings.format, lad = isLadder(fmt);
   const st = opts.standings || [];
   const rankMap = new Map(st.map((x, i) => [x.id, i]));
   const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
@@ -798,16 +866,17 @@ function structuredRound(c) {
   const pgOn = perGameOn({ settings: opts.settings }, st);
   const recVal = id => { const x = recMap.get(id); if (!x) return 0; return by === 'points' ? (pgOn ? x.pfg : x.pf) : by === 'diff' ? (pgOn ? x.pdg : x.pd) : (x.w + x.l ? x.w / (x.w + x.l) : 0.5) + x.w * 0.001; };
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.length);
-  if (fmt === 'ladder' && !ladderRounds.length && !anyGames) return null; // first round: random draw, courts in ladder order
+  if (lad && !ladderRounds.length && !anyGames) return null; // first round: random draw, courts in ladder order
   if (fmt === 'swiss' && !anyGames) return null;
   const teamOf = new Map(); teams.forEach(t => { teamOf.set(t[0], t[1]); teamOf.set(t[1], t[0]); });
   const unitsAll = teams.map(t => ({ ids: t.slice(), team: true })).concat(indiv.map(id => ({ ids: [id], team: false })));
   const unitEff = u => Math.min(...u.ids.map(eff));
   let best = null;
   const tries = fmt === 'swiss' ? 60 : 40;
-  const keys = fmt === 'ladder' ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit) : null;
+  const keys = lad ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit) : null;
   const lastPartner = new Map();
   if (fmt === 'ladder' && ladderRounds.length) for (const m of ladderRounds[ladderRounds.length - 1].matches) if (m.kind === 'doubles') { lastPartner.set(m.t1[0], m.t1[1]); lastPartner.set(m.t1[1], m.t1[0]); lastPartner.set(m.t2[0], m.t2[1]); lastPartner.set(m.t2[1], m.t2[0]); }
+  const splitExtra = fmt === 'discovery' ? ladderSplitCost(ladderRounds, opts.lastRound, opts.inherit, teamOf) : null;
   for (let it = 0; it < tries; it++) {
     const pickS = chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng);
     if (!pickS) continue;
@@ -815,7 +884,7 @@ function structuredRound(c) {
     const live = unitsAll.filter(u => !chosen.has(u));
     const jit = new Map(live.map(u => [u, rng()]));
     let ordered;
-    if (fmt === 'ladder') {
+    if (lad) {
       const uk = u => { const ks = u.ids.map(id => keys.get(id)); return { pos: Math.min(...ks.map(k => k.pos)), tag: Math.min(...ks.map(k => k.tag)) }; };
       ordered = live.slice().sort((a, b) => { const x = uk(a), y = uk(b); return x.pos - y.pos || x.tag - y.tag || Math.min(...a.ids.map(rankOf)) - Math.min(...b.ids.map(rankOf)) || jit.get(a) - jit.get(b); });
     } else {
@@ -823,20 +892,20 @@ function structuredRound(c) {
       const ur = u => u.ids.reduce((n, id) => n + recVal(id), 0) / u.ids.length;
       ordered = live.slice().sort((a, b) => ur(b) - ur(a) || jit.get(a) - jit.get(b));
     }
-    let ch = fmt === 'ladder' ? placeLadder(live, id => keys.get(id), full, small, rankOf, jit, true) : null, rough = ch ? ch.disp * 15 : 0;
-    if (!ch) { ch = chunkUnits(ordered, full, small); if (fmt === 'ladder') rough = 600; }
+    let ch = lad ? placeLadder(live, id => keys.get(id), full, small, rankOf, jit, true) : null, rough = ch ? ch.disp * 15 : 0;
+    if (!ch) { ch = chunkUnits(ordered, full, small); if (lad) rough = 600; }
     if (!ch) continue;
     let groups = ch.groups;
     const sumRec = t => t.reduce((n, id) => n + recVal(id), 0);
     const spread = by === 'wins' ? 20 : by === 'points' ? 0.5 : 2;
-    const extra = fmt === 'swiss' ? (p, q) => spread * Math.abs(sumRec(p) - sumRec(q)) : fmt === 'ladder' ? (p, q) => [p, q].reduce((n, t) => n + (lastPartner.get(t[0]) === t[1] && teamOf.get(t[0]) !== t[1] ? 400 : 0), 0) : null;
+    const extra = fmt === 'swiss' ? (p, q) => spread * Math.abs(sumRec(p) - sumRec(q)) : splitExtra ? splitExtra : fmt === 'ladder' ? (p, q) => [p, q].reduce((n, t) => n + (lastPartner.get(t[0]) === t[1] && teamOf.get(t[0]) !== t[1] ? 400 : 0), 0) : null;
     let splits = groups.map(gr => bestSplit(gr, history, g, preferMixed, teamOf, extra));
     if (splits.some(x => !x)) continue;
     // cross-court touch-up: move an individual one court when that removes a repeat partner (ladder) or repeat pairing (record)
-    const W = fmt === 'ladder' ? 150 : 30;
+    const W = lad ? 150 : 30;
     const home = new Map(); groups.forEach((gr, gi) => gr.forEach(id => home.set(id, gi)));
     const pos = (gr, gi) => gr.reduce((n, id) => n + W * Math.abs(gi - home.get(id)), 0);
-    for (let pass = 0; pass < (fmt === 'ladder' ? 0 : 3); pass++) {
+    for (let pass = 0; pass < (lad ? 0 : 3); pass++) {
       let changed = false;
       for (let gi = 0; gi + 1 < groups.length; gi++) {
         for (const a of groups[gi].slice()) for (const b of groups[gi + 1].slice()) {
@@ -852,7 +921,7 @@ function structuredRound(c) {
     }
     let cost = rough + splits.reduce((n, x) => n + x.cost, 0) + groups.reduce((n, gr, gi) => n + pos(gr, gi), 0) + sit.reduce((a, id) => a + eff(id) * 1000, 0);
     if (!best || cost < best.cost) best = { cost, groups, splits, sit, smallIds: ch.smallIds };
-    if (fmt === 'ladder' && it > 12 && best && best.cost < 1000 * S + 100) break;
+    if (lad && it > 12 && best && best.cost < 1000 * S + 100) break;
   }
   if (!best) return null;
   const out = [];
@@ -1072,7 +1141,7 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;
 
 ;
@@ -1126,9 +1195,12 @@ function mkRound(s, type, res) {
   return { id: rid(), n: s.rounds.filter(r => r.status !== 'upcoming').length + 1, type, status: 'upcoming', createdAt: Date.now(), startedAt: null, notes: res.notes || [],
     sitting: res.sitting || [], matches: res.matches.map(m => ({ id: rid(), court: m.court, kind: m.kind, t1: m.t1, t2: m.t2, medal: m.medal || null, bestOf: m.kind === 'cutthroat' ? 1 : seriesLen(s, type === 'medal' || !!m.medal), s1: null, s2: null, scores: null, games: null, status: 'pending', capped: false, by: null, at: null })) };
 }
-const FORMATS = ['rotate', 'ladder', 'swiss'];
+const FORMATS = ['rotate', 'ladder', 'swiss', 'discovery'];
+// Ladder family (court positions carry between them). The Discovery ladder is doubles only.
+const LADDER_FMTS = ['ladder', 'discovery'];
+const DOUBLES_ONLY_FMTS = ['discovery'];
 const fmtOf = s => FORMATS.includes(s.settings && s.settings.format) ? s.settings.format : 'rotate';
-const resultsDriven = f => f === 'ladder' || f === 'swiss';
+const resultsDriven = f => LADDER_FMTS.includes(f) || f === 'swiss';
 // Courts ordered top court first (the organizer's ladder order); courts not in the saved order go to the bottom, lowest number first.
 function orderedCourts(s) {
   const have = new Set(s.courts);
@@ -1146,7 +1218,7 @@ function genRound(s, mode, fmtOverride) {
   }
   const format = mode === 'regular' ? (FORMATS.includes(fmtOverride) ? fmtOverride : fmtOf(s)) : null;
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
-  const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
+  const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && LADDER_FMTS.includes(r.format) && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
   const history = S.buildHistory(s);
   // Game limit (players[].maxGames, e.g. from a Find a time answer): once a player has played that many games (regular and
@@ -1586,6 +1658,8 @@ function act(s, a, isAdmin) {
         if ((o.gameType || 'doubles') !== st.gameType) {
           if (s.rounds.some(r => r.status !== 'upcoming')) throw new Error('Singles or doubles can only be changed before the first round starts.');
           o.gameType = st.gameType; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Game type set to ' + st.gameType + '.' });
+          // the Discovery ladder splits partners, so singles uses the Up & down ladder instead
+          if (st.gameType === 'singles' && DOUBLES_ONLY_FMTS.includes(o.format)) o.format = 'ladder';
           regenUpcoming(s);
         }
       }
@@ -2599,7 +2673,8 @@ const upc = () => S.rounds.find(r => r.status === 'upcoming');
 const lastMedal = () => [...S.rounds].reverse().find(r => r.type === 'medal');
 // In live mode "me" is the name this phone claimed (needs a claim token); one-device mode keeps the simple "I am" pick.
 const me = () => (REMOTE && !LS.get('pz-ptok-' + route.id, null)) ? '' : LS.get('pz-me-' + route.id, '');
-const FMT_LABEL = { rotate: 'Rotate', ladder: 'Up & down ladder', swiss: 'Match by record' };
+const FMT_LABEL = { rotate: 'Rotate', ladder: 'Up & down ladder', swiss: 'Match by record', discovery: 'Discovery ladder' };
+const LADDER_FAMILY = f => f === 'ladder' || f === 'discovery';
 const SINGLES = () => !!(S && S.settings && S.settings.gameType === 'singles');
 const STARTED = () => !!(S && S.rounds.some(r => r.status !== 'upcoming'));
 // ---------- self-reported skill ratings (DUPR-style). Stored on players as rd (doubles) / rs (singles); missing = NR.
@@ -2718,16 +2793,16 @@ function openMaxGames(pid) {
 window.PLRating = { RQ, fmtRating, profile, saveProfile, rpState, rpHTML, rpBind, rpErr, RPS };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
-// Formats offered for a game type (all three work for both; rotate means rotating partners in doubles, opponents in singles).
+// Formats offered for a game type (Discovery ladder is doubles only; the other three work for both; rotate means rotating partners in doubles, opponents in singles).
 const fmtOptions = gt => gt === 'singles'
   ? [['rotate', 'Rotate opponents (fair byes, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']]
-  : [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']];
+  : [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)'], ['discovery', 'Discovery ladder (winners stay together and move up, losers split and move down)']];
 // Game type (Singles / Doubles) is its own setting, separate from the format; it can change only before the first round starts.
 function gameTypeSeg(id) {
   const gt = SINGLES() ? 'singles' : 'doubles', lock = STARTED();
   return `<div class="row gametype" id="${id}"><b>Game type:</b><div class="seg" role="group" aria-label="Game type">${[['doubles', 'Doubles'], ['singles', 'Singles']].map(([k, l]) => `<button type="button" data-gametype="${k}" aria-pressed="${gt === k}" ${lock ? 'disabled' : ''}>${l}</button>`).join('')}</div>${lock ? '<span class="small muted">Set before the first round; it can’t change once games have started.</span>' : ''}</div>`;
 }
-const FMT_HELP = { rotate: 'Rotate = fair sit-outs, mixed partners, fewest repeats.', ladder: 'Up & down ladder = winners move up a court, losers move down, partners split each round. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) share a court. Nobody is eliminated; repeat partners and opponents are avoided. The best records play on the top court.' };
+const FMT_HELP = { rotate: 'Rotate = fair sit-outs, mixed partners, fewest repeats.', ladder: 'Up & down ladder = winners move up a court, losers move down, partners split each round. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) share a court. Nobody is eliminated; repeat partners and opponents are avoided. The best records play on the top court.', discovery: 'Discovery ladder = winning teams stay together and move up a court; losing teams split and move down. On a middle court, the winners coming up split too and each partners a player coming down. Top-court winners stay together on top. Set the top court on the Courts tab.' };
 const fmtNow = () => (S.settings && S.settings.format) || 'rotate';
 const roundLabel = r => r.type === 'medal' ? 'Medal round' : r.type === 'bonus' ? `Round ${r.n} · Bonus (by standings)` : `Round ${r.n}${r.format && r.format !== 'rotate' ? ' · ' + FMT_LABEL[r.format] : ''}`;
 // a ladder / by-record "up next" round is only shown once it was built from this round's final scores
@@ -2735,7 +2810,7 @@ const nextPending = u => { if (!u || !u.provisional || !window.PLEngine) return 
 const NEXT_PENDING = 'Courts for the next round are set from this round’s results. They appear here once every score is in.';
 function fmtSeg(u) {
   const med = u && u.type === 'medal', f = fmtNow();
-  return `<div class="seg fmtseg" role="group" aria-label="Next round type">${['rotate', 'ladder', 'swiss'].map(k => `<button data-fmt="${k}" aria-pressed="${S.nextMode === 'regular' && f === k && !med}">${k === 'rotate' ? 'Rotate' : k === 'ladder' ? 'Ladder' : 'By record'}</button>`).join('')}<button data-mode="bonus" aria-pressed="${S.nextMode === 'bonus' && !med}">Bonus</button></div>`;
+  return `<div class="seg fmtseg" role="group" aria-label="Next round type">${(SINGLES() ? ['rotate', 'ladder', 'swiss'] : ['rotate', 'ladder', 'discovery', 'swiss']).map(k => `<button data-fmt="${k}" aria-pressed="${S.nextMode === 'regular' && f === k && !med}">${k === 'rotate' ? 'Rotate' : k === 'ladder' ? 'Ladder' : k === 'discovery' ? 'Discovery' : 'By record'}</button>`).join('')}<button data-mode="bonus" aria-pressed="${S.nextMode === 'bonus' && !med}">Bonus</button></div>`;
 }
 function matchOf(r, id) { return r && r.matches.find(m => [...m.t1, ...m.t2].includes(id)); }
 function sideText(ids, withRating) { return ids.map(id => nmv(id) + (withRating ? ' ' + rtg(id) : '')).join(' &amp; '); }
@@ -2803,7 +2878,7 @@ function courtCard(r, m, opts = {}) {
   const mine = opts.me && [...m.t1, ...m.t2].includes(opts.me);
   const w1 = fin && m.s1 > m.s2, w2 = fin && m.s2 > m.s1;
   const medal = m.medal ? `<span class="pill ${m.medal}">${m.medal === 'gold' ? '🥇 Gold match' : '🥉 Bronze match'}</span>` : '';
-  const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (r.format === 'ladder' || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? '<span class="pill gold">▲ Top court</span>' : '');
+  const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (LADDER_FAMILY(r.format) || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? '<span class="pill gold">▲ Top court</span>' : '');
   let body;
   if (ct) body = `<div class="team t1"><span class="nm">${m.t1.map((id, i) => nm(id) + (fin && m.scores ? ` <b>${m.scores[i]}</b>` : '')).join(' · ')}</span></div><div class="small muted">Each player keeps their own score. Counts as games played only.</div>`;
   else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1, true)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2, true)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
@@ -3236,7 +3311,7 @@ function courtOrderCard() {
   if (!S.courts.length) return '';
   const ord = window.PLEngine.orderedCourts(S);
   const f = fmtNow();
-  return `<div class="card" id="courtorder"><h2 style="margin-top:0">Court order (top court first)</h2><p class="small muted">Used by the <b>Up &amp; down ladder</b> and <b>Match by record</b> formats: the top court is where winners climb to (ladder) or the best records play (by record). ${f === 'rotate' ? 'Your current format is Rotate, so this only matters if you switch.' : 'Changes apply from the next round that hasn’t started.'}</p>
+  return `<div class="card" id="courtorder"><h2 style="margin-top:0">Court order (top court first)</h2><p class="small muted">Used by the <b>Up &amp; down ladder</b>, <b>Discovery ladder</b> and <b>Match by record</b> formats: the top court is where winners climb to (ladder) or the best records play (by record). ${f === 'rotate' ? 'Your current format is Rotate, so this only matters if you switch.' : 'Changes apply from the next round that hasn’t started.'}</p>
   <ol class="corder">${ord.map((c, i) => `<li><span class="pill ${i === 0 ? 'gold' : ''}">${i === 0 ? '▲ ' : ''}Court ${c}</span><span class="corder-btns"><button class="btn sec sm" data-cup="${c}" ${i === 0 || S.ended ? 'disabled' : ''} aria-label="Move court ${c} up">↑</button><button class="btn sec sm" data-cdown="${c}" ${i === ord.length - 1 || S.ended ? 'disabled' : ''} aria-label="Move court ${c} down">↓</button></span></li>`).join('')}</ol>
   <div class="row"><button class="btn sec sm" data-corder="asc" ${S.ended ? 'disabled' : ''}>Lowest number on top</button><button class="btn sec sm" data-corder="desc" ${S.ended ? 'disabled' : ''}>Highest number on top</button></div></div>`;
 }

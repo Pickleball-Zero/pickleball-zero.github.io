@@ -48,9 +48,12 @@ function mkRound(s, type, res) {
   return { id: rid(), n: s.rounds.filter(r => r.status !== 'upcoming').length + 1, type, status: 'upcoming', createdAt: Date.now(), startedAt: null, notes: res.notes || [],
     sitting: res.sitting || [], matches: res.matches.map(m => ({ id: rid(), court: m.court, kind: m.kind, t1: m.t1, t2: m.t2, medal: m.medal || null, bestOf: m.kind === 'cutthroat' ? 1 : seriesLen(s, type === 'medal' || !!m.medal), s1: null, s2: null, scores: null, games: null, status: 'pending', capped: false, by: null, at: null })) };
 }
-const FORMATS = ['rotate', 'ladder', 'swiss'];
+const FORMATS = ['rotate', 'ladder', 'swiss', 'discovery'];
+// Ladder family (court positions carry between them). The Discovery ladder is doubles only.
+const LADDER_FMTS = ['ladder', 'discovery'];
+const DOUBLES_ONLY_FMTS = ['discovery'];
 const fmtOf = s => FORMATS.includes(s.settings && s.settings.format) ? s.settings.format : 'rotate';
-const resultsDriven = f => f === 'ladder' || f === 'swiss';
+const resultsDriven = f => LADDER_FMTS.includes(f) || f === 'swiss';
 // Courts ordered top court first (the organizer's ladder order); courts not in the saved order go to the bottom, lowest number first.
 function orderedCourts(s) {
   const have = new Set(s.courts);
@@ -68,7 +71,7 @@ function genRound(s, mode, fmtOverride) {
   }
   const format = mode === 'regular' ? (FORMATS.includes(fmtOverride) ? fmtOverride : fmtOf(s)) : null;
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
-  const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
+  const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && LADDER_FMTS.includes(r.format) && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
   const history = S.buildHistory(s);
   // Game limit (players[].maxGames, e.g. from a Find a time answer): once a player has played that many games (regular and
@@ -508,6 +511,8 @@ function act(s, a, isAdmin) {
         if ((o.gameType || 'doubles') !== st.gameType) {
           if (s.rounds.some(r => r.status !== 'upcoming')) throw new Error('Singles or doubles can only be changed before the first round starts.');
           o.gameType = st.gameType; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Game type set to ' + st.gameType + '.' });
+          // the Discovery ladder splits partners, so singles uses the Up & down ladder instead
+          if (st.gameType === 'singles' && DOUBLES_ONLY_FMTS.includes(o.format)) o.format = 'ladder';
           regenUpcoming(s);
         }
       }

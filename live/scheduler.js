@@ -4,6 +4,12 @@
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function shuffle(arr, rng) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const pk = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+// Ladder family: every format that places players by court (winners up, losers down). They share court positions, so a
+// mid-session switch between them keeps everyone on the court they earned. They differ only in how a court splits into teams:
+//   ladder    = Up & down ladder: partners usually split (repeating last round's partner is avoided, not forbidden)
+//   discovery = Discovery ladder (doubles): winning teams stay together and move up, losing teams split and move down
+const LADDERS = ['ladder', 'discovery'];
+const isLadder = f => LADDERS.includes(f);
 
 // History from rounds that are done or playing (medal rounds excluded from sit fairness).
 function buildHistory(session, upToRoundIndex) {
@@ -71,7 +77,7 @@ function generateRound(opts) {
   const S = N - 4 * full - small;
   const eff = id => history.eff.get(id) || 0;
   const played = id => history.played.get(id) || 0;
-  if (mode === 'regular' && (settings.format === 'ladder' || settings.format === 'swiss')) {
+  if (mode === 'regular' && (isLadder(settings.format) || settings.format === 'swiss')) {
     const res = structuredRound({ opts, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, history, notes });
     if (res) return res;
   }
@@ -162,6 +168,7 @@ function singlesRound(opts) {
   const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
   const anyGames = st.some(x => x.gp > 0);
   let fmt = mode === 'bonus' ? 'bonus' : (settings.format || 'rotate');
+  if (isLadder(fmt)) fmt = 'ladder'; // singles has no partners to keep or split: the Discovery ladder plays as the Up & down ladder
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.some(m => m.kind === 'singles'));
   if (fmt === 'ladder' && !ladderRounds.length && !anyGames) fmt = 'rotate'; // first ladder round: random draw
   if (fmt === 'swiss' && !anyGames) fmt = 'rotate';
@@ -364,9 +371,70 @@ function ladderKeys(ids, ladderRounds, courts, rankOf, inherit) {
   }
   return keys;
 }
+// Discovery ladder: the cost of splitting one court's four players into two teams (added to bestSplit's usual
+// repeat-partner and gender costs). Court placement is the regular ladder's; only who partners whom changes.
+//  - "Last round's partner" comes from the previous regular or bonus round (any format), so the rule holds right after a switch.
+//  - A substitute takes over the leaver's spot: their last partner, result and direction (opts.inherit).
+//  - Fixed teams (teams mode) always stay together and move as a unit, as in the Up & down ladder; the rules apply to everyone else.
+// How each player arrived comes from the last ladder-family round (only when that was the previous round):
+//   up = won and moved up a court, stay = won on the top court or lost on the bottom court, down = lost and moved down.
+//  - A losing team never stays together (10000).
+//  - A winning team stays together (splitting it costs 5000) unless its court also gets a player who lost and moved down from
+//    the court above (a middle court): then the winners split too (keeping them costs 5000) and pair with the down-movers.
+//    The top court never gets down-movers, so top winners and the winners joining them stay intact. With 2 courts winners
+//    therefore never split; the bottom court pairs each top-court loser with a bottom-court loser.
+//  - Two down-movers on one team costs 300, so each down-mover partners an up-mover (middle court) or a stayer (bottom court).
+//  - One doubles court only: the losers must split, which can only happen if the winners split too, so both split.
+//  - Anyone without a scored ladder game last round (back from a sit, new, off the small court, unscored or tied match, or
+//    the previous round was another format) just avoids last round's partner (400), as in the Up & down ladder.
+function ladderSplitCost(ladderRounds, lastRound, inherit, teamOf) {
+  const prevP = new Map(), seen = new Set();
+  if (lastRound) for (const m of lastRound.matches || []) {
+    [...m.t1, ...m.t2].forEach(id => seen.add(id));
+    if (m.kind === 'doubles') { prevP.set(m.t1[0], m.t1[1]); prevP.set(m.t1[1], m.t1[0]); prevP.set(m.t2[0], m.t2[1]); prevP.set(m.t2[1], m.t2[0]); }
+  }
+  const alias = id => (!seen.has(id) && inherit && inherit[id]) ? inherit[id] : id;
+  const prev = (a, b) => { const x = prevP.get(alias(a)); return x != null && x === alias(b); };
+  const fixed = t => teamOf.has(t[0]) && teamOf.get(t[0]) === t[1];
+  const role = new Map();
+  const lr = ladderRounds.length ? ladderRounds[ladderRounds.length - 1] : null;
+  if (lr && lastRound && lr.id === lastRound.id) {
+    const ds = sortedDoubles(lr), P = ds.length;
+    ds.forEach((m, i) => {
+      if (m.status !== 'final' || m.s1 === m.s2) return;
+      const w = m.s1 > m.s2 ? m.t1 : m.t2, l = m.s1 > m.s2 ? m.t2 : m.t1;
+      w.forEach(id => role.set(id, { won: true, dir: i === 0 ? 'stay' : 'up' }));
+      l.forEach(id => role.set(id, { won: false, dir: i === P - 1 ? 'stay' : 'down' }));
+    });
+  }
+  const rl = id => role.get(alias(id)) || null;
+  const isDown = id => { const r = rl(id); return !!r && r.dir === 'down'; };
+  const winTeam = (a, b) => prev(a, b) && rl(a) && rl(a).won && rl(b) && rl(b).won;
+  return (p, q) => {
+    const all = p.concat(q), hasDown = all.some(isDown);
+    let c = 0;
+    for (const t of [p, q]) {
+      if (fixed(t)) continue;
+      const [a, b] = t;
+      if (prev(a, b)) {
+        const ra = rl(a), rb = rl(b);
+        if (ra && rb && !ra.won && !rb.won) c += 10000; // a losing team stays together
+        else if (winTeam(a, b)) c += hasDown ? 5000 : 0; // winners kept on a middle court must split
+        else c += 400;
+      }
+      if (isDown(a) && isDown(b)) c += 300;
+    }
+    // a winning team that arrived together was split although this court has no down-movers
+    if (!hasDown) for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j];
+      if (winTeam(a, b) && !(p.includes(a) && p.includes(b)) && !(q.includes(a) && q.includes(b))) c += 5000;
+    }
+    return c;
+  };
+}
 function structuredRound(c) {
   const { opts, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, history, notes } = c;
-  const fmt = opts.settings.format;
+  const fmt = opts.settings.format, lad = isLadder(fmt);
   const st = opts.standings || [];
   const rankMap = new Map(st.map((x, i) => [x.id, i]));
   const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
@@ -377,16 +445,17 @@ function structuredRound(c) {
   const pgOn = perGameOn({ settings: opts.settings }, st);
   const recVal = id => { const x = recMap.get(id); if (!x) return 0; return by === 'points' ? (pgOn ? x.pfg : x.pf) : by === 'diff' ? (pgOn ? x.pdg : x.pd) : (x.w + x.l ? x.w / (x.w + x.l) : 0.5) + x.w * 0.001; };
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.length);
-  if (fmt === 'ladder' && !ladderRounds.length && !anyGames) return null; // first round: random draw, courts in ladder order
+  if (lad && !ladderRounds.length && !anyGames) return null; // first round: random draw, courts in ladder order
   if (fmt === 'swiss' && !anyGames) return null;
   const teamOf = new Map(); teams.forEach(t => { teamOf.set(t[0], t[1]); teamOf.set(t[1], t[0]); });
   const unitsAll = teams.map(t => ({ ids: t.slice(), team: true })).concat(indiv.map(id => ({ ids: [id], team: false })));
   const unitEff = u => Math.min(...u.ids.map(eff));
   let best = null;
   const tries = fmt === 'swiss' ? 60 : 40;
-  const keys = fmt === 'ladder' ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit) : null;
+  const keys = lad ? ladderKeys(ids, ladderRounds, courts, rankOf, opts.inherit) : null;
   const lastPartner = new Map();
   if (fmt === 'ladder' && ladderRounds.length) for (const m of ladderRounds[ladderRounds.length - 1].matches) if (m.kind === 'doubles') { lastPartner.set(m.t1[0], m.t1[1]); lastPartner.set(m.t1[1], m.t1[0]); lastPartner.set(m.t2[0], m.t2[1]); lastPartner.set(m.t2[1], m.t2[0]); }
+  const splitExtra = fmt === 'discovery' ? ladderSplitCost(ladderRounds, opts.lastRound, opts.inherit, teamOf) : null;
   for (let it = 0; it < tries; it++) {
     const pickS = chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng);
     if (!pickS) continue;
@@ -394,7 +463,7 @@ function structuredRound(c) {
     const live = unitsAll.filter(u => !chosen.has(u));
     const jit = new Map(live.map(u => [u, rng()]));
     let ordered;
-    if (fmt === 'ladder') {
+    if (lad) {
       const uk = u => { const ks = u.ids.map(id => keys.get(id)); return { pos: Math.min(...ks.map(k => k.pos)), tag: Math.min(...ks.map(k => k.tag)) }; };
       ordered = live.slice().sort((a, b) => { const x = uk(a), y = uk(b); return x.pos - y.pos || x.tag - y.tag || Math.min(...a.ids.map(rankOf)) - Math.min(...b.ids.map(rankOf)) || jit.get(a) - jit.get(b); });
     } else {
@@ -402,20 +471,20 @@ function structuredRound(c) {
       const ur = u => u.ids.reduce((n, id) => n + recVal(id), 0) / u.ids.length;
       ordered = live.slice().sort((a, b) => ur(b) - ur(a) || jit.get(a) - jit.get(b));
     }
-    let ch = fmt === 'ladder' ? placeLadder(live, id => keys.get(id), full, small, rankOf, jit, true) : null, rough = ch ? ch.disp * 15 : 0;
-    if (!ch) { ch = chunkUnits(ordered, full, small); if (fmt === 'ladder') rough = 600; }
+    let ch = lad ? placeLadder(live, id => keys.get(id), full, small, rankOf, jit, true) : null, rough = ch ? ch.disp * 15 : 0;
+    if (!ch) { ch = chunkUnits(ordered, full, small); if (lad) rough = 600; }
     if (!ch) continue;
     let groups = ch.groups;
     const sumRec = t => t.reduce((n, id) => n + recVal(id), 0);
     const spread = by === 'wins' ? 20 : by === 'points' ? 0.5 : 2;
-    const extra = fmt === 'swiss' ? (p, q) => spread * Math.abs(sumRec(p) - sumRec(q)) : fmt === 'ladder' ? (p, q) => [p, q].reduce((n, t) => n + (lastPartner.get(t[0]) === t[1] && teamOf.get(t[0]) !== t[1] ? 400 : 0), 0) : null;
+    const extra = fmt === 'swiss' ? (p, q) => spread * Math.abs(sumRec(p) - sumRec(q)) : splitExtra ? splitExtra : fmt === 'ladder' ? (p, q) => [p, q].reduce((n, t) => n + (lastPartner.get(t[0]) === t[1] && teamOf.get(t[0]) !== t[1] ? 400 : 0), 0) : null;
     let splits = groups.map(gr => bestSplit(gr, history, g, preferMixed, teamOf, extra));
     if (splits.some(x => !x)) continue;
     // cross-court touch-up: move an individual one court when that removes a repeat partner (ladder) or repeat pairing (record)
-    const W = fmt === 'ladder' ? 150 : 30;
+    const W = lad ? 150 : 30;
     const home = new Map(); groups.forEach((gr, gi) => gr.forEach(id => home.set(id, gi)));
     const pos = (gr, gi) => gr.reduce((n, id) => n + W * Math.abs(gi - home.get(id)), 0);
-    for (let pass = 0; pass < (fmt === 'ladder' ? 0 : 3); pass++) {
+    for (let pass = 0; pass < (lad ? 0 : 3); pass++) {
       let changed = false;
       for (let gi = 0; gi + 1 < groups.length; gi++) {
         for (const a of groups[gi].slice()) for (const b of groups[gi + 1].slice()) {
@@ -431,7 +500,7 @@ function structuredRound(c) {
     }
     let cost = rough + splits.reduce((n, x) => n + x.cost, 0) + groups.reduce((n, gr, gi) => n + pos(gr, gi), 0) + sit.reduce((a, id) => a + eff(id) * 1000, 0);
     if (!best || cost < best.cost) best = { cost, groups, splits, sit, smallIds: ch.smallIds };
-    if (fmt === 'ladder' && it > 12 && best && best.cost < 1000 * S + 100) break;
+    if (lad && it > 12 && best && best.cost < 1000 * S + 100) break;
   }
   if (!best) return null;
   const out = [];
@@ -651,5 +720,5 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;

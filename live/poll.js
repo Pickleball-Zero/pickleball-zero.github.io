@@ -408,7 +408,7 @@ function renderAdmin() {
   const dDef = best ? nextDateFor(best.day, H0 + best.start) : h.todayStr();
   const tDef = best ? pad(H0 + best.start) + ':00' : '18:00';
   const sess = (j.sessions || []);
-  const fmtOpt = psGT === 'singles' ? [['rotate', 'Rotate opponents'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']] : [['rotate', 'Rotate partners'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']];
+  const fmtOpt = psGT === 'singles' ? [['rotate', 'Rotate opponents'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']] : [['rotate', 'Rotate partners'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record'], ['discovery', 'Discovery ladder (winners stay together, losers split)']];
   h.app.innerHTML = `<div class="card" id="pollshare"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
   ${isUntitled(j.name) ? '<div class="warnbox small" id="untitledwarn">This poll has no title yet, so it is hard to tell apart. Add one below.</div>' : ''}
   <div class="row" id="ptitlerow"><label class="grow">Title <input id="ptitle" maxlength="60" value="${isUntitled(j.name) ? '' : h.esc(j.name)}" placeholder="e.g. Monthly Singles" aria-required="true"></label><button type="button" class="btn sec sm" id="ptitlesave">${isUntitled(j.name) ? 'Save title' : 'Rename'}</button></div>

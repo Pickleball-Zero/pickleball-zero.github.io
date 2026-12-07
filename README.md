@@ -15,6 +15,7 @@ Pick a format on the board before round 1 (or in Settings). You can switch mid-s
 
 - **Rotate** (default): fair sit-outs, mixed partners, fewest repeat partners and opponents.
 - **Up & down ladder**: winners move up one court, losers move down one, and partners split each round. Top-court winners and bottom-court losers stay. Fixed teams move as a unit. Set the top court under Courts → Court order. Round 1 is a random draw.
+- **Discovery ladder** (doubles): winning teams stay together and move up one court; losing teams split and move down. On a middle court (3+ courts), the winners coming up split too and each partners a player coming down from the court above. Top-court winners stay together on top; with 2 courts winners never split. Fixed teams stay together. Round 1 is a random draw. Singles sessions use the Up & down ladder instead.
 
 - **Match by record**: after each round, players or fixed teams with similar records (per Rank by) share a court, best records on the top court. Nobody is eliminated; repeat partners and opponents are avoided. Round 1 is a random draw.
 

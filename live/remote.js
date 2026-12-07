@@ -77,7 +77,7 @@ window.PL_REMOTE = true;
       }
       if (body.date && E().cleanDate(body.date)) { s.date = E().cleanDate(body.date); const t = E().cleanTime(body.time); if (t) s.time = t; }
       if (body.gameType === 'singles') s.settings = Object.assign({}, s.settings, { gameType: 'singles' });
-      if (body.format && (E().FORMATS || []).includes(body.format)) s.settings = Object.assign({}, s.settings, { format: body.format });
+      if (body.format && (E().FORMATS || []).includes(body.format)) s.settings = Object.assign({}, s.settings, { format: body.gameType === 'singles' && body.format === 'discovery' ? 'ladder' : body.format }); // Discovery ladder is doubles only
       const j = await rpc('pl_create_session', { p_name: name, p_state: s });
       return { id: j.id, key: j.key };
     }

@@ -76,6 +76,7 @@ window.PL_REMOTE = true;
         delete s.adminKey;
       }
       if (body.date && E().cleanDate(body.date)) { s.date = E().cleanDate(body.date); const t = E().cleanTime(body.time); if (t) s.time = t; }
+      if (body.gameType === 'singles') s.settings = Object.assign({}, s.settings, { gameType: 'singles' });
       if (body.format && (E().FORMATS || []).includes(body.format)) s.settings = Object.assign({}, s.settings, { format: body.format });
       const j = await rpc('pl_create_session', { p_name: name, p_state: s });
       return { id: j.id, key: j.key };

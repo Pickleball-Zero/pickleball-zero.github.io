@@ -12,6 +12,7 @@ window.PL_LOCAL = true;
     const d = ensure(); const body = opts.body ? JSON.parse(opts.body) : {};
     if (path === '/api/sessions') {
       const s = E().newSessionObj(hexid(), 'local', String(body.name || 'Pickleball Zero').replace(/[<>]/g, '').slice(0, 40), !!body.demo);
+      if (body.gameType === 'singles') s.settings.gameType = 'singles';
       const o = body.copyFrom && d.sessions[body.copyFrom] && d.sessions[body.copyFrom].s;
       if (o) { s.players = o.players.filter(x => !x.removed).map(x => ({ ...x, active: false })); s.teams = o.teams.slice(); s.courts = o.courts.slice(); s.settings = { ...o.settings }; }
       if (body.importState && typeof body.importState === 'object') {

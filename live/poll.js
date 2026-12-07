@@ -11,7 +11,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const H0 = 8, NH = 14; // hours 8 AM … 9 PM start (last slot ends 10 PM); slot = day * 14 + (hour - 8)
 const rpc = (fn, args) => window.PLRemote.rpc(fn, args);
-let h = null, P = null, R = null, pollT = null, lastSig = '', dirty = false, sel = new Set(), busy = false, lastInvite = null;
+let psGT = 'doubles', h = null, P = null, R = null, pollT = null, lastSig = '', dirty = false, sel = new Set(), busy = false, lastInvite = null;
 
 function match() {
   const hs = (location.hash || '').replace(/^#/, ''); const i = hs.indexOf('?');
@@ -290,7 +290,7 @@ function renderAdmin() {
   const dDef = best ? nextDateFor(best.day, H0 + best.start) : h.todayStr();
   const tDef = best ? pad(H0 + best.start) + ':00' : '18:00';
   const sess = (j.sessions || []);
-  const fmtOpt = [['rotate', 'Rotate partners'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']];
+  const fmtOpt = psGT === 'singles' ? [['rotate', 'Rotate opponents'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']] : [['rotate', 'Rotate partners'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']];
   h.app.innerHTML = `<div class="card" id="pollshare"><h1 style="margin-top:0">${h.esc(j.name)}</h1>
   <p class="small muted">Send the poll link to your group from your own phone. The site never collects phone numbers and never sends texts.</p>
   <label>Invite text <textarea id="pinvite" rows="3" readonly>${h.esc(invite)}</textarea></label>
@@ -305,6 +305,7 @@ function renderAdmin() {
   <div class="card" id="pollcreate"><h2 style="margin-top:0">Create a session</h2><p class="small muted">Pick a date and start time (the best time is filled in). Everyone who answered sees it on their home screen and can join with one tap.</p>
   <label>Session name <input id="psname" maxlength="40" value="${h.esc(j.name.slice(0, 40))}"></label>
   <div class="row"><label class="grow">Date <input type="date" id="psdate" value="${dDef}"></label><label class="grow">Start time <input type="time" id="pstime" step="900" value="${tDef}"></label></div>
+  <div class="row gametype" id="psgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-psgt="doubles" aria-pressed="${psGT !== 'singles'}">Doubles</button><button type="button" data-psgt="singles" aria-pressed="${psGT === 'singles'}">Singles</button></div></div>
   <label>Format <select id="psfmt">${fmtOpt.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
   <div class="row"><button class="btn grow" id="pscreate">Create session</button></div>
   ${lastInvite ? `<div id="psinvitebox"><label>Session invite text <textarea id="psinvite" rows="3" readonly>${h.esc(lastInvite)}</textarea></label><div class="row"><button class="btn sm" id="pcopysinvite">Copy session invite</button></div></div>` : ''}</div>
@@ -329,6 +330,7 @@ function renderAdmin() {
   });
   h.app.querySelectorAll('[data-psinv]').forEach(b => b.onclick = () => { const s = sess.find(x => x.sid === b.dataset.psinv); if (s) h.copy(sessionInvite(s.name, s.date, s.time, s.sid, s.pcode)); });
   h.$('#pscreate').onclick = createSession;
+  h.app.querySelectorAll('[data-psgt]').forEach(b => b.onclick = () => { const keep = { n: h.$('#psname').value, d: h.$('#psdate').value, t: h.$('#pstime').value }; psGT = b.dataset.psgt; renderAdmin(); h.$('#psname').value = keep.n; h.$('#psdate').value = keep.d; h.$('#pstime').value = keep.t; });
   h.$('#pdel').onclick = async () => {
     if (!confirm('Delete “' + j.name + '” and all answers? Sessions created from it stay.')) return;
     try { await rpc('pl_delete_poll', { p_id: R.id, p_key: R.key }); forget(R.id); h.toast('Poll deleted'); location.hash = ''; } catch (e) { h.toast(e.message, 5000); }
@@ -351,7 +353,7 @@ async function createSession() {
   if (!date) { h.toast('Pick a date.'); return; }
   if (busy) return; busy = true; b.disabled = true;
   try {
-    const j = await window.PLRemote.api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, date, time, format }) });
+    const j = await window.PLRemote.api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, date, time, format, gameType: psGT }) });
     const code = await h.derivePlayerCode(j.key, j.id, 1);
     await rpc('pl_set_player_code', { p_id: j.id, p_key: j.key, p_code: code, p_gen: 1 });
     await rpc('pl_poll_add_session', { p_id: R.id, p_key: R.key, p_sid: j.id, p_skey: j.key, p_pcode: code });

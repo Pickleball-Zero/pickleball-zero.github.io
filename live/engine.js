@@ -50,6 +50,7 @@ function orderedCourts(s) {
 }
 // Signature of a round's results; a results-driven "up next" round is only valid for the results it was built from.
 function roundSig(r) { return r ? r.id + ':' + r.matches.map(m => m.status === 'final' ? m.s1 + '-' + m.s2 : '_').join(',') : ''; }
+const isSingles = s => !!(s && s.settings && s.settings.gameType === 'singles');
 function genRound(s, mode, fmtOverride) {
   if (mode === 'medal') {
     const res = S.medalMatches(s, s.medalFormat || 'individuals', s.courts.slice().sort((a, b) => a - b), new Set(active(s).map(p => p.id)));
@@ -60,7 +61,7 @@ function genRound(s, mode, fmtOverride) {
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
   const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
-  const res = S.generateRound({ players: active(s), teams: activeTeams(s), courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
+  const res = S.generateRound({ players: active(s), teams: isSingles(s) ? [] : activeTeams(s), lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
   if (!res.matches.length) throw new Error(res.notes.join(' ') || 'Not enough players or courts.');
   const r = mkRound(s, mode, res);
   if (format) r.format = format;
@@ -423,6 +424,7 @@ function act(s, a, isAdmin) {
       regenUpcoming(s); break;
     }
     case 'setTeam': {
+      if (isSingles(s)) throw new Error('Fixed teams are for doubles. This session plays singles.');
       if (!a.p1 || !a.p2 || a.p1 === a.p2) throw new Error('Pick two different players.');
       s.teams = s.teams.filter(tm => ![tm.p1, tm.p2].some(x => x === a.p1 || x === a.p2));
       s.teams.push({ id: rid(), p1: a.p1, p2: a.p2 }); regenUpcoming(s); break;
@@ -444,6 +446,15 @@ function act(s, a, isAdmin) {
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
       if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
+      if (st.gameType != null) {
+        // Singles / Doubles: set it before the first round starts (games already played can't change shape).
+        if (!['singles', 'doubles'].includes(st.gameType)) throw new Error('Unknown game type.');
+        if ((o.gameType || 'doubles') !== st.gameType) {
+          if (s.rounds.some(r => r.status !== 'upcoming')) throw new Error('Singles or doubles can only be changed before the first round starts.');
+          o.gameType = st.gameType; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Game type set to ' + st.gameType + '.' });
+          regenUpcoming(s);
+        }
+      }
       let regen = st.preferMixed != null || st.smallCourt != null;
       if (st.format != null) { if (!FORMATS.includes(st.format)) throw new Error('Unknown format.'); if (o.format !== st.format) { o.format = st.format; regen = true; } if (a.pickNext && s.nextMode !== 'regular') { s.nextMode = 'regular'; regen = true; } }
       if (st.rankBy != null) { if (!S.RANK_BY.includes(st.rankBy)) throw new Error('Unknown ranking.'); if ((o.rankBy || 'wins') !== st.rankBy) { o.rankBy = st.rankBy; regen = true; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Ranking changed to ' + ({ wins: 'wins', points: 'total points', diff: 'point differential' })[st.rankBy] + '.' }); } }
@@ -475,7 +486,7 @@ function act(s, a, isAdmin) {
     case 'regenUpcoming': { const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1); if (s.nextMode === 'none') s.nextMode = 'regular'; regenUpcoming(s); if (!upc(s)) throw new Error(s.lastNote || 'Could not build a round.'); break; }
     case 'setNextMode': { if (!['regular', 'bonus'].includes(a.mode)) throw new Error('bad mode'); s.nextMode = a.mode; const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1); regenUpcoming(s); break; }
     case 'medal': {
-      s.medalFormat = ['individuals', 'mixed', 'teams'].includes(a.format) ? a.format : 'individuals';
+      s.medalFormat = !isSingles(s) && ['individuals', 'mixed', 'teams'].includes(a.format) ? a.format : 'individuals';
       const r = genRound(s, 'medal');
       const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1);
       s.rounds.push(r); break;
@@ -945,6 +956,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -295,6 +295,8 @@ td.hasmedal{white-space:nowrap}
 .pill.tmiss{background:#b3261e;color:#fff}
 #pollshare textarea,#pollcreate textarea{width:100%;font:inherit}
 .pans{padding:4px 0;border-bottom:1px solid var(--line)}
+.gametype{align-items:center;gap:8px;margin:6px 0}
+.gametype .seg button[disabled]{opacity:.6;cursor:not-allowed}
 
 </style>
 </head>
@@ -324,6 +326,7 @@ window.PL_LOCAL = true;
     const d = ensure(); const body = opts.body ? JSON.parse(opts.body) : {};
     if (path === '/api/sessions') {
       const s = E().newSessionObj(hexid(), 'local', String(body.name || 'Pickleball Zero').replace(/[<>]/g, '').slice(0, 40), !!body.demo);
+      if (body.gameType === 'singles') s.settings.gameType = 'singles';
       const o = body.copyFrom && d.sessions[body.copyFrom] && d.sessions[body.copyFrom].s;
       if (o) { s.players = o.players.filter(x => !x.removed).map(x => ({ ...x, active: false })); s.teams = o.teams.slice(); s.courts = o.courts.slice(); s.settings = { ...o.settings }; }
       if (body.importState && typeof body.importState === 'object') {
@@ -416,6 +419,7 @@ function rankPlayers(standings) { const m = new Map(); standings.forEach((s, i) 
  * returns { matches:[{court, kind, t1, t2}], sitting:[ids], notes:[] }
  */
 function generateRound(opts) {
+  if (opts.settings && opts.settings.gameType === 'singles') return singlesRound(opts);
   const { players, courts, settings = {}, history, mode = 'regular' } = opts;
   const rng = mulberry32(opts.seed != null ? opts.seed : Math.floor(Math.random() * 2 ** 31));
   const preferMixed = settings.preferMixed !== false;
@@ -495,6 +499,99 @@ function generateRound(opts) {
   if (best.smallIds.length === 2) out.push({ court: cs[best.matches.length], kind: 'singles', t1: [best.smallIds[0]], t2: [best.smallIds[1]] });
   if (best.smallIds.length === 3) out.push({ court: cs[best.matches.length], kind: 'cutthroat', t1: best.smallIds.slice(), t2: [] });
   return { matches: out, sitting: best.sit, notes, cost: best.cost };
+}
+
+// ---- SINGLES: one player per side, one match per court. Sit-outs use the same fairness rule as doubles (fewest effective
+// sits first). Rotate = fresh opponents (repeat opponents cost the most, last round's opponent even more); match by record =
+// neighbours in the standings who haven't met; ladder = court winners move up a court, losers move down; bonus = 1v2, 3v4…
+function singlesLadderKeys(ids, ladderRounds, rankOf, inherit) {
+  const keys = new Map(); const rounds = ladderRounds.slice().reverse();
+  for (const id0 of ids) {
+    let k = null; const who = [id0]; if (inherit && inherit[id0]) who.push(inherit[id0]);
+    for (const id of who) { if (k) break;
+      for (const r of rounds) {
+        const ms = r.matches.filter(m => m.kind === 'singles'), P = ms.length;
+        const m = ms.find(x => x.t1[0] === id || x.t2[0] === id);
+        if (!m) continue;
+        const back = r !== rounds[0] ? 0.4 : 0; const i = ms.indexOf(m);
+        if (m.status === 'final' && m.s1 !== m.s2) {
+          const won = m.t1[0] === id ? m.s1 > m.s2 : m.s2 > m.s1;
+          k = won ? { pos: Math.max(i - 1, 0), tag: (i === 0 ? 0 : 0.1) + back } : { pos: Math.min(i + 1, P - 1), tag: (i === P - 1 ? 0.3 : 0.2) + back };
+        } else k = { pos: i, tag: 0.25 + back };
+        break;
+      } }
+    if (!k) k = { pos: Math.floor(rankOf(id0) / 2), tag: 0.45 };
+    keys.set(id0, k);
+  }
+  return keys;
+}
+function singlesRound(opts) {
+  const { players, courts, settings = {}, history, mode = 'regular' } = opts;
+  const rng = mulberry32(opts.seed != null ? opts.seed : Math.floor(Math.random() * 2 ** 31));
+  const ids = players.map(p => p.id), N = ids.length, C = courts.length, notes = [];
+  if (N < 2 || C < 1) return { matches: [], sitting: ids.slice(), notes: ['Need at least 2 checked-in players and 1 court.'] };
+  const full = Math.min(C, Math.floor(N / 2)), S = N - 2 * full;
+  const eff = id => history.eff.get(id) || 0;
+  const st = opts.standings || [];
+  const rankMap = new Map(st.map((x, i) => [x.id, i]));
+  const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
+  const anyGames = st.some(x => x.gp > 0);
+  let fmt = mode === 'bonus' ? 'bonus' : (settings.format || 'rotate');
+  const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.some(m => m.kind === 'singles'));
+  if (fmt === 'ladder' && !ladderRounds.length && !anyGames) fmt = 'rotate'; // first ladder round: random draw
+  if (fmt === 'swiss' && !anyGames) fmt = 'rotate';
+  const keys = fmt === 'ladder' ? singlesLadderKeys(ids, ladderRounds, rankOf, opts.inherit) : null;
+  // last round's opponent (any format) so back-to-back rematches are avoided
+  const lastOpp = new Map();
+  if (opts.lastRound) for (const m of opts.lastRound.matches || []) if (m.kind === 'singles') { lastOpp.set(m.t1[0], m.t2[0]); lastOpp.set(m.t2[0], m.t1[0]); }
+  const oc = (a, b) => { const n = history.opps.get(pk(a, b)) || 0; return n * n * 10 + (lastOpp.get(a) === b ? 25 : 0); };
+  const units = ids.map(id => ({ ids: [id], team: false }));
+  const unitEff = u => eff(u.ids[0]);
+  const none = () => '';
+  let best = null;
+  const tries = fmt === 'rotate' ? (N > 24 ? 160 : 260) : 60;
+  const deadline = Date.now() + (opts.budgetMs || 600);
+  for (let it = 0; it < tries; it++) {
+    if (best && Date.now() > deadline) break;
+    const pickS = chooseSitters(units, S, unitEff, none, false, rng);
+    if (!pickS) continue;
+    const { sit, chosen } = pickS;
+    let live = units.filter(u => !chosen.has(u)).map(u => u.ids[0]);
+    let pairs = [];
+    if (fmt === 'rotate') {
+      live = shuffle(live, rng);
+      for (let i = 0; i + 1 < live.length; i += 2) pairs.push([live[i], live[i + 1]]);
+      // local search: swap players between matches while it lowers repeat-opponent cost
+      for (let pass = 0; pass < 4; pass++) { let improved = false;
+        for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+          const [a, b] = pairs[i], [c, d] = pairs[j]; const cur = oc(a, b) + oc(c, d);
+          const o1 = oc(a, c) + oc(b, d), o2 = oc(a, d) + oc(b, c);
+          if (o1 < cur && o1 <= o2) { pairs[i] = [a, c]; pairs[j] = [b, d]; improved = true; }
+          else if (o2 < cur) { pairs[i] = [a, d]; pairs[j] = [b, c]; improved = true; }
+        }
+        if (!improved) break; }
+    } else {
+      // ordered formats: sort, then pair neighbours (match by record looks a few places ahead to avoid rematches)
+      const jit = new Map(live.map(id => [id, rng() * 0.01]));
+      const order = fmt === 'ladder'
+        ? live.slice().sort((a, b) => { const x = keys.get(a), y = keys.get(b); return x.pos - y.pos || x.tag - y.tag || rankOf(a) - rankOf(b) || jit.get(a) - jit.get(b); })
+        : live.slice().sort((a, b) => rankOf(a) - rankOf(b) || jit.get(a) - jit.get(b));
+      if (fmt === 'swiss') {
+        const left = order.slice();
+        while (left.length > 1) {
+          const a = left.shift(); let bi = 0, bc = Infinity;
+          for (let k = 0; k < Math.min(left.length, 4); k++) { const c = oc(a, left[k]) * 3 + k * 2; if (c < bc) { bc = c; bi = k; } }
+          pairs.push([a, left.splice(bi, 1)[0]]);
+        }
+      } else for (let i = 0; i + 1 < order.length; i += 2) pairs.push([order[i], order[i + 1]]);
+    }
+    const cost = pairs.reduce((n, [a, b]) => n + oc(a, b), 0) + sit.reduce((a, id) => a + eff(id) * 1000, 0);
+    if (!best || cost < best.cost) best = { cost, pairs, sit };
+  }
+  if (!best) return { matches: [], sitting: ids.slice(), notes: ['Could not build a round.'] };
+  if (best.sit.length) notes.push(best.sit.length === 1 ? 'One player has a bye this round.' : best.sit.length + ' players have a bye this round.');
+  const matches = best.pairs.map((p, i) => ({ court: courts[i], kind: 'singles', t1: [p[0]], t2: [p[1]] }));
+  return { matches, sitting: best.sit, notes, cost: best.cost, format: fmt };
 }
 
 // ---- sitter choice shared by every format: fewest effective sits first, fixed teams sit as a unit.
@@ -902,7 +999,11 @@ function teamStandings(session, ind) {
 function medalMatches(session, format, courts, activeIds) {
   const st = computeStandings(session).filter(s => activeIds.has(s.id));
   const notes = []; const ms = [];
-  if (format === 'teams') {
+  if (session.settings && session.settings.gameType === 'singles') {
+    if (st.length < 2) return { matches: [], notes: ['Need 2 checked-in players for a singles medal round.'] };
+    ms.push({ medal: 'gold', kind: 'singles', t1: [st[0].id], t2: [st[1].id] });
+    if (st.length >= 4) ms.push({ medal: 'bronze', kind: 'singles', t1: [st[2].id], t2: [st[3].id] });
+  } else if (format === 'teams') {
     const ts = teamStandings(session, st);
     // add best individual pairs is out of scope; use fixed teams only
     if (ts.length < 2) return { matches: [], notes: ['Need at least 2 fixed teams checked in for a team medal round.'] };
@@ -925,7 +1026,7 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;
 
 ;
@@ -981,6 +1082,7 @@ function orderedCourts(s) {
 }
 // Signature of a round's results; a results-driven "up next" round is only valid for the results it was built from.
 function roundSig(r) { return r ? r.id + ':' + r.matches.map(m => m.status === 'final' ? m.s1 + '-' + m.s2 : '_').join(',') : ''; }
+const isSingles = s => !!(s && s.settings && s.settings.gameType === 'singles');
 function genRound(s, mode, fmtOverride) {
   if (mode === 'medal') {
     const res = S.medalMatches(s, s.medalFormat || 'individuals', s.courts.slice().sort((a, b) => a - b), new Set(active(s).map(p => p.id)));
@@ -991,7 +1093,7 @@ function genRound(s, mode, fmtOverride) {
   const settings = Object.assign({}, s.settings, { format: format || 'rotate' });
   const ladderRounds = s.rounds.filter(r => r.type !== 'medal' && r.format === 'ladder' && (r.status === 'done' || r.status === 'playing'));
   const inherit = {}; s.players.forEach(p => { if (p.replacing) inherit[p.id] = p.replacing; });
-  const res = S.generateRound({ players: active(s), teams: activeTeams(s), courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
+  const res = S.generateRound({ players: active(s), teams: isSingles(s) ? [] : activeTeams(s), lastRound: [...s.rounds].reverse().find(r => r.type !== 'medal' && (r.status === 'done' || r.status === 'playing')) || null, courts: format && format !== 'rotate' ? orderedCourts(s) : s.courts.slice(), settings, history: S.buildHistory(s), mode, standings: S.computeStandings(s), ladderRounds, inherit });
   if (!res.matches.length) throw new Error(res.notes.join(' ') || 'Not enough players or courts.');
   const r = mkRound(s, mode, res);
   if (format) r.format = format;
@@ -1354,6 +1456,7 @@ function act(s, a, isAdmin) {
       regenUpcoming(s); break;
     }
     case 'setTeam': {
+      if (isSingles(s)) throw new Error('Fixed teams are for doubles. This session plays singles.');
       if (!a.p1 || !a.p2 || a.p1 === a.p2) throw new Error('Pick two different players.');
       s.teams = s.teams.filter(tm => ![tm.p1, tm.p2].some(x => x === a.p1 || x === a.p2));
       s.teams.push({ id: rid(), p1: a.p1, p2: a.p2 }); regenUpcoming(s); break;
@@ -1375,6 +1478,15 @@ function act(s, a, isAdmin) {
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
       if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
+      if (st.gameType != null) {
+        // Singles / Doubles: set it before the first round starts (games already played can't change shape).
+        if (!['singles', 'doubles'].includes(st.gameType)) throw new Error('Unknown game type.');
+        if ((o.gameType || 'doubles') !== st.gameType) {
+          if (s.rounds.some(r => r.status !== 'upcoming')) throw new Error('Singles or doubles can only be changed before the first round starts.');
+          o.gameType = st.gameType; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Game type set to ' + st.gameType + '.' });
+          regenUpcoming(s);
+        }
+      }
       let regen = st.preferMixed != null || st.smallCourt != null;
       if (st.format != null) { if (!FORMATS.includes(st.format)) throw new Error('Unknown format.'); if (o.format !== st.format) { o.format = st.format; regen = true; } if (a.pickNext && s.nextMode !== 'regular') { s.nextMode = 'regular'; regen = true; } }
       if (st.rankBy != null) { if (!S.RANK_BY.includes(st.rankBy)) throw new Error('Unknown ranking.'); if ((o.rankBy || 'wins') !== st.rankBy) { o.rankBy = st.rankBy; regen = true; s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Ranking changed to ' + ({ wins: 'wins', points: 'total points', diff: 'point differential' })[st.rankBy] + '.' }); } }
@@ -1406,7 +1518,7 @@ function act(s, a, isAdmin) {
     case 'regenUpcoming': { const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1); if (s.nextMode === 'none') s.nextMode = 'regular'; regenUpcoming(s); if (!upc(s)) throw new Error(s.lastNote || 'Could not build a round.'); break; }
     case 'setNextMode': { if (!['regular', 'bonus'].includes(a.mode)) throw new Error('bad mode'); s.nextMode = a.mode; const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1); regenUpcoming(s); break; }
     case 'medal': {
-      s.medalFormat = ['individuals', 'mixed', 'teams'].includes(a.format) ? a.format : 'individuals';
+      s.medalFormat = !isSingles(s) && ['individuals', 'mixed', 'teams'].includes(a.format) ? a.format : 'individuals';
       const r = genRound(s, 'medal');
       const u = upc(s); if (u) s.rounds.splice(s.rounds.indexOf(u), 1);
       s.rounds.push(r); break;
@@ -1876,7 +1988,7 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2376,6 +2488,19 @@ const lastMedal = () => [...S.rounds].reverse().find(r => r.type === 'medal');
 // In live mode "me" is the name this phone claimed (needs a claim token); one-device mode keeps the simple "I am" pick.
 const me = () => (REMOTE && !LS.get('pz-ptok-' + route.id, null)) ? '' : LS.get('pz-me-' + route.id, '');
 const FMT_LABEL = { rotate: 'Rotate', ladder: 'Up & down ladder', swiss: 'Match by record' };
+const SINGLES = () => !!(S && S.settings && S.settings.gameType === 'singles');
+const STARTED = () => !!(S && S.rounds.some(r => r.status !== 'upcoming'));
+const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
+const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
+// Formats offered for a game type (all three work for both; rotate means rotating partners in doubles, opponents in singles).
+const fmtOptions = gt => gt === 'singles'
+  ? [['rotate', 'Rotate opponents (fair byes, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']]
+  : [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']];
+// Game type (Singles / Doubles) is its own setting, separate from the format; it can change only before the first round starts.
+function gameTypeSeg(id) {
+  const gt = SINGLES() ? 'singles' : 'doubles', lock = STARTED();
+  return `<div class="row gametype" id="${id}"><b>Game type:</b><div class="seg" role="group" aria-label="Game type">${[['doubles', 'Doubles'], ['singles', 'Singles']].map(([k, l]) => `<button type="button" data-gametype="${k}" aria-pressed="${gt === k}" ${lock ? 'disabled' : ''}>${l}</button>`).join('')}</div>${lock ? '<span class="small muted">Set before the first round; it can’t change once games have started.</span>' : ''}</div>`;
+}
 const FMT_HELP = { rotate: 'Rotate = fair sit-outs, mixed partners, fewest repeats.', ladder: 'Up & down ladder = winners move up a court, losers move down, partners split each round. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) share a court. Nobody is eliminated; repeat partners and opponents are avoided. The best records play on the top court.' };
 const fmtNow = () => (S.settings && S.settings.format) || 'rotate';
 const roundLabel = r => r.type === 'medal' ? 'Medal round' : r.type === 'bonus' ? `Round ${r.n} · Bonus (by standings)` : `Round ${r.n}${r.format && r.format !== 'rotate' ? ' · ' + FMT_LABEL[r.format] : ''}`;
@@ -2452,7 +2577,7 @@ function courtCard(r, m, opts = {}) {
   const mine = opts.me && [...m.t1, ...m.t2].includes(opts.me);
   const w1 = fin && m.s1 > m.s2, w2 = fin && m.s2 > m.s1;
   const medal = m.medal ? `<span class="pill ${m.medal}">${m.medal === 'gold' ? '🥇 Gold match' : '🥉 Bronze match'}</span>` : '';
-  const kind = (m.kind === 'singles' ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (r.format === 'ladder' || r.format === 'swiss') && m.kind === 'doubles' && r.matches.find(x => x.kind === 'doubles') === m ? '<span class="pill gold">▲ Top court</span>' : '');
+  const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (r.format === 'ladder' || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? '<span class="pill gold">▲ Top court</span>' : '');
   let body;
   if (ct) body = `<div class="team t1"><span class="nm">${m.t1.map((id, i) => nm(id) + (fin && m.scores ? ` <b>${m.scores[i]}</b>` : '')).join(' · ')}</span></div><div class="small muted">Each player keeps their own score. Counts as games played only.</div>`;
   else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
@@ -2795,7 +2920,7 @@ function adminBoard() {
   if (S.demo) h += `<div class="warnbox">This is a <b>demo session</b> with made-up names. Delete it on the Data tab when you're done exploring.</div>`;
   const todo = checklist();
   if (!c && !S.rounds.some(r => r.status === 'done')) {
-    h += `<div class="card"><h1>Ready to play?</h1>${todo.length ? '<ol>' + todo.map(t => `<li>${t}</li>`).join('') + '</ol>' : `<p>${S.players.filter(p => p.active && !p.removed).length} players checked in on courts ${S.courts.join(', ')}.</p>`}<div class="row" style="margin:8px 0"><b>Format:</b>${fmtSeg(u)}</div><p class="small muted">${FMT_HELP[fmtNow()]}</p><div class="row" style="margin:8px 0"><label><b>Match length:</b> <select id="bestofsel" aria-label="Match length"><option value="1" ${S.settings.bestOf === 1 || !S.settings.bestOf ? 'selected' : ''}>Single game</option><option value="3" ${S.settings.bestOf === 3 ? 'selected' : ''}>Best of 3</option><option value="5" ${S.settings.bestOf === 5 ? 'selected' : ''}>Best of 5</option></select></label></div><div class="row" style="margin:8px 0"><label><b>Rank by:</b> <select id="rankbysel" aria-label="Rank by"><option value="wins" ${rankBy() === 'wins' ? 'selected' : ''}>Wins</option><option value="points" ${rankBy() === 'points' ? 'selected' : ''}>Total points</option><option value="diff" ${rankBy() === 'diff' ? 'selected' : ''}>Point differential</option></select></label></div><button class="btn" data-act="start" ${todo.length ? 'disabled' : ''}>▶ Start round 1</button></div>`;
+    h += `<div class="card"><h1>Ready to play?</h1>${todo.length ? '<ol>' + todo.map(t => `<li>${t}</li>`).join('') + '</ol>' : `<p>${S.players.filter(p => p.active && !p.removed).length} players checked in on courts ${S.courts.join(', ')}.</p>`}${gameTypeSeg('gtready')}<div class="row" style="margin:8px 0"><b>Format:</b>${fmtSeg(u)}</div><p class="small muted">${fmtHelp(fmtNow())}</p><div class="row" style="margin:8px 0"><label><b>Match length:</b> <select id="bestofsel" aria-label="Match length"><option value="1" ${S.settings.bestOf === 1 || !S.settings.bestOf ? 'selected' : ''}>Single game</option><option value="3" ${S.settings.bestOf === 3 ? 'selected' : ''}>Best of 3</option><option value="5" ${S.settings.bestOf === 5 ? 'selected' : ''}>Best of 5</option></select></label></div><div class="row" style="margin:8px 0"><label><b>Rank by:</b> <select id="rankbysel" aria-label="Rank by"><option value="wins" ${rankBy() === 'wins' ? 'selected' : ''}>Wins</option><option value="points" ${rankBy() === 'points' ? 'selected' : ''}>Total points</option><option value="diff" ${rankBy() === 'diff' ? 'selected' : ''}>Point differential</option></select></label></div><button class="btn" data-act="start" ${todo.length ? 'disabled' : ''}>▶ Start round 1</button></div>`;
   }
   if (c) {
     const outIn = [...c.matches.flatMap(m => [...m.t1, ...m.t2])].filter(id => !P(id).active);
@@ -2811,8 +2936,8 @@ function adminBoard() {
   if (S.rounds.length) {
     h += `<h2>Up next ${u ? '· ' + esc(roundLabel(u)) : ''}</h2>`;
     h += `<div class="card"><div class="row"><span><b>Next round type:</b></span>${fmtSeg(u)}<button class="btn sec sm" data-act="regen">↻ Reshuffle</button></div>
-    <p class="small muted">${S.nextMode === 'bonus' ? 'Bonus = high with high by current standings.' : FMT_HELP[fmtNow()]} Changing the type only affects rounds that haven’t started.</p>
-    <div class="row"><b>Medal matches:</b><select id="medfmt"><option value="individuals">Top 4: #1+#4 vs #2+#3 (bronze #5–8)</option><option value="mixed">Mixed: top 2 men + top 2 women</option><option value="teams">Fixed teams: #1 vs #2 (bronze #3 vs #4)</option></select><button class="btn sec sm" data-act="medal">🥇 Set up medal round</button>${u && u.type === 'medal' ? '<button class="btn bad sm" data-act="cancelMedal">Cancel medal round</button>' : ''}</div></div>`;
+    <p class="small muted">${S.nextMode === 'bonus' ? 'Bonus = high with high by current standings.' : fmtHelp(fmtNow())} Changing the type only affects rounds that haven’t started.</p>
+    <div class="row"><b>Medal matches:</b><select id="medfmt">${SINGLES() ? '<option value="individuals">Singles: #1 vs #2 (bronze #3 vs #4)</option>' : '<option value="individuals">Top 4: #1+#4 vs #2+#3 (bronze #5–8)</option><option value="mixed">Mixed: top 2 men + top 2 women</option><option value="teams">Fixed teams: #1 vs #2 (bronze #3 vs #4)</option>'}</select><button class="btn sec sm" data-act="medal">🥇 Set up medal round</button>${u && u.type === 'medal' ? '<button class="btn bad sm" data-act="cancelMedal">Cancel medal round</button>' : ''}</div></div>`;
     if (u && nextPending(u)) h += `<p class="muted">${NEXT_PENDING}</p>`;
     else if (u) h += `${(u.notes || []).map(n => `<div class="warnbox">${esc(n)}</div>`).join('')}<div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { pickLen: true })).join('')}</div>${sittingBox(u, 'Sitting next')}${swapUI(u)}`;
     else if (S.nextMode === 'none') h += `<p class="muted">Medal round is the last round. Pick a type above to add more rounds.</p>`;
@@ -2862,7 +2987,8 @@ function adminPlayers() {
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
-  h += `<div class="card"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
+  if (SINGLES()) h += `<div class="card" id="fixedteams"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Fixed teams are for doubles. This session plays singles (one player per side), so there are no partners to fix. Change the game type on the Settings tab before the first round to use them.</p></div>`;
+  else h += `<div class="card"><h2 style="margin-top:0">Fixed teams</h2><p class="small muted">Partners who stay together all session. They sit out together when needed, or you can sub with Sub / swap.</p>${S.teams.map(t => `<div class="row" style="padding:6px 0"><span class="grow"><b>${nm(t.p1)} &amp; ${nm(t.p2)}</b></span><button class="btn bad sm" data-unteam="${t.id}">Split</button></div>`).join('') || '<p class="muted">None yet.</p>'}
   <div class="row"><select id="tm1" aria-label="Team player 1"><option value="">Player 1</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><select id="tm2" aria-label="Team player 2"><option value="">Player 2</option>${free.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="btn sm" data-act="team">Make team</button></div></div>`;
   const removed = S.players.filter(p => p.removed);
   if (removed.length) h += `<p class="small muted">Removed (kept for history): ${removed.map(p => esc(p.name)).join(', ')}</p>`;
@@ -2893,14 +3019,16 @@ function adminSettings() {
   <div class="row datebox" id="datebox" style="margin-top:10px"><label class="grow">Date <input type="date" id="sdate" data-keep="sdate" value="${esc(S.date || '')}"></label><label class="grow">Start time <input type="time" id="stime" data-keep="stime" step="900" value="${esc(S.time || '')}"></label></div>
   <div class="row"><button class="btn sm" data-act="setdate">Save date</button>${S.date ? '<button class="btn sec sm" data-act="cleardate">Clear date</button>' : ''}<span class="small muted grow">Optional. Shown on the session and on everyone's home list (Upcoming before it starts).</span></div></div>
   <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><div class="row" style="margin-top:8px"><b>Standings</b>${perGamePicker()}</div>${perGameHint()}<p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
-  <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', [['rotate', 'Rotate partners (fair sit-outs, fewest repeats)'], ['ladder', 'Up & down ladder (winners up, losers down)'], ['swiss', 'Match by record (similar records play each other)']], fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
+  <div class="card" id="gametypecard"><h2 style="margin-top:0">Game type</h2>${gameTypeSeg('gtsettings')}<p class="small muted">${SINGLES() ? 'Singles: one player per side, one match per court. Odd players or more players than courts get byes, rotated fairly.' : 'Doubles: two players per side.'}</p></div>
+  <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', fmtOptions(SINGLES() ? 'singles' : 'doubles'), fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>
   <div class="card"><h2 style="margin-top:0">Games</h2><div class="row"><label>Game to ${sel('gameTo', [[11, '11'], [15, '15'], [21, '21'], [7, '7'], [9, '9']], s.gameTo)}</label><label>Win by ${sel('winBy', [[2, '2'], [1, '1']], s.winBy)}</label><label>Time cap ${sel('timeCapMin', [[0, 'none'], [10, '10 min'], [12, '12 min'], [15, '15 min'], [18, '18 min'], [20, '20 min'], [25, '25 min']], s.timeCapMin)}</label></div>
   <div class="row" style="margin-top:8px"><label>Match length ${sel('bestOf', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOf || 1)}</label><label>Medal / finale games ${sel('bestOfMedal', [[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']], s.bestOfMedal || 1)}</label></div><p class="small muted">A series ends when one side wins 2 games (best of 3) or 3 games (best of 5). Standings count match wins; every game's points count toward points and point differential. Changing this only affects rounds that haven’t started; you can also set the length per court on the Board.</p>
   ${ck('autoAdvance', s.autoAdvance, 'Auto-start the next round when every court has reported')}
   ${ck('allowPlayerScores', s.allowPlayerScores, 'Players can enter their own scores (final right away; you can edit or clear any score)')}
-  ${ck('preferMixed', s.preferMixed, 'Prefer mixed pairs (one M + one F) when possible')}
+  <div ${SINGLES() ? 'hidden' : ''}>${ck('preferMixed', s.preferMixed, 'Prefer mixed pairs (one M + one F) when possible')}</div>
   ${ck('medalCounts', s.medalCounts, 'Count medal games in standings')}
-  <label>Leftover players when a court can't fill: ${sel('smallCourt', [['auto', '2 → singles, 3 → cut-throat'], ['singles', '2 → singles only'], ['off', 'They sit out']], s.smallCourt)}</label>
+  <label ${SINGLES() ? 'hidden' : ''}>Leftover players when a court can't fill: ${sel('smallCourt', [['auto', '2 → singles, 3 → cut-throat'], ['singles', '2 → singles only'], ['off', 'They sit out']], s.smallCourt)}</label>
+  ${SINGLES() ? '<p class="small muted" id="doublesonly">Mixed pairs, the leftover-court option and fixed teams are doubles-only, so they’re hidden while this session plays singles.</p>' : ''}
   <div class="row" style="margin-top:10px"><button class="btn" data-act="saveSettings">Save settings</button></div></div>`;
 }
 function adminShare() {
@@ -3009,6 +3137,11 @@ function openLeave(pid) {
 }
 
 function bindAdmin() {
+  app.querySelectorAll('[data-gametype]').forEach(b => b.onclick = async () => {
+    const gt = b.dataset.gametype; if (gt === (SINGLES() ? 'singles' : 'doubles') || STARTED()) return;
+    if (gt === 'singles' && S.teams.length && !confirm('Singles has no fixed teams. Your fixed teams are kept but not used while the session plays singles. Continue?')) return;
+    try { await act({ type: 'settings', settings: { gameType: gt } }); } catch (e) { }
+  });
   app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => adminAct(b.dataset.act, b));
   app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => act({ type: 'setNextMode', mode: b.dataset.mode }));
   app.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => act({ type: 'settings', settings: { format: b.dataset.fmt }, pickNext: true }));
@@ -3329,6 +3462,7 @@ function renderHome() {
   $('#sessname').textContent = '';
   app.innerHTML = `<div class="card"><h1>🏓 Pickleball Zero</h1><p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
   <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
+  <div class="row gametype" id="newgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-newgt="doubles" aria-pressed="true">Doubles</button><button type="button" data-newgt="singles" aria-pressed="false">Singles</button></div><span class="small muted">Pick the format after creating.</span></div>
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
@@ -3338,8 +3472,9 @@ function renderHome() {
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
-  $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
+  $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
+  app.querySelectorAll('[data-newgt]').forEach(b => b.onclick = () => app.querySelectorAll('[data-newgt]').forEach(x => x.setAttribute('aria-pressed', String(x === b))));
   $('#demo').onclick = async () => {
     const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: 'DEMO – sample names', demo: true }) });
     KEY = j.key; route = { id: j.id };

@@ -284,3 +284,5 @@ td.hasmedal{white-space:nowrap}
 .pill.tmiss{background:#b3261e;color:#fff}
 #pollshare textarea,#pollcreate textarea{width:100%;font:inherit}
 .pans{padding:4px 0;border-bottom:1px solid var(--line)}
+.gametype{align-items:center;gap:8px;margin:6px 0}
+.gametype .seg button[disabled]{opacity:.6;cursor:not-allowed}

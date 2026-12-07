@@ -44,6 +44,7 @@ function rankPlayers(standings) { const m = new Map(); standings.forEach((s, i) 
  * returns { matches:[{court, kind, t1, t2}], sitting:[ids], notes:[] }
  */
 function generateRound(opts) {
+  if (opts.settings && opts.settings.gameType === 'singles') return singlesRound(opts);
   const { players, courts, settings = {}, history, mode = 'regular' } = opts;
   const rng = mulberry32(opts.seed != null ? opts.seed : Math.floor(Math.random() * 2 ** 31));
   const preferMixed = settings.preferMixed !== false;
@@ -123,6 +124,99 @@ function generateRound(opts) {
   if (best.smallIds.length === 2) out.push({ court: cs[best.matches.length], kind: 'singles', t1: [best.smallIds[0]], t2: [best.smallIds[1]] });
   if (best.smallIds.length === 3) out.push({ court: cs[best.matches.length], kind: 'cutthroat', t1: best.smallIds.slice(), t2: [] });
   return { matches: out, sitting: best.sit, notes, cost: best.cost };
+}
+
+// ---- SINGLES: one player per side, one match per court. Sit-outs use the same fairness rule as doubles (fewest effective
+// sits first). Rotate = fresh opponents (repeat opponents cost the most, last round's opponent even more); match by record =
+// neighbours in the standings who haven't met; ladder = court winners move up a court, losers move down; bonus = 1v2, 3v4…
+function singlesLadderKeys(ids, ladderRounds, rankOf, inherit) {
+  const keys = new Map(); const rounds = ladderRounds.slice().reverse();
+  for (const id0 of ids) {
+    let k = null; const who = [id0]; if (inherit && inherit[id0]) who.push(inherit[id0]);
+    for (const id of who) { if (k) break;
+      for (const r of rounds) {
+        const ms = r.matches.filter(m => m.kind === 'singles'), P = ms.length;
+        const m = ms.find(x => x.t1[0] === id || x.t2[0] === id);
+        if (!m) continue;
+        const back = r !== rounds[0] ? 0.4 : 0; const i = ms.indexOf(m);
+        if (m.status === 'final' && m.s1 !== m.s2) {
+          const won = m.t1[0] === id ? m.s1 > m.s2 : m.s2 > m.s1;
+          k = won ? { pos: Math.max(i - 1, 0), tag: (i === 0 ? 0 : 0.1) + back } : { pos: Math.min(i + 1, P - 1), tag: (i === P - 1 ? 0.3 : 0.2) + back };
+        } else k = { pos: i, tag: 0.25 + back };
+        break;
+      } }
+    if (!k) k = { pos: Math.floor(rankOf(id0) / 2), tag: 0.45 };
+    keys.set(id0, k);
+  }
+  return keys;
+}
+function singlesRound(opts) {
+  const { players, courts, settings = {}, history, mode = 'regular' } = opts;
+  const rng = mulberry32(opts.seed != null ? opts.seed : Math.floor(Math.random() * 2 ** 31));
+  const ids = players.map(p => p.id), N = ids.length, C = courts.length, notes = [];
+  if (N < 2 || C < 1) return { matches: [], sitting: ids.slice(), notes: ['Need at least 2 checked-in players and 1 court.'] };
+  const full = Math.min(C, Math.floor(N / 2)), S = N - 2 * full;
+  const eff = id => history.eff.get(id) || 0;
+  const st = opts.standings || [];
+  const rankMap = new Map(st.map((x, i) => [x.id, i]));
+  const rankOf = id => rankMap.has(id) ? rankMap.get(id) : st.length;
+  const anyGames = st.some(x => x.gp > 0);
+  let fmt = mode === 'bonus' ? 'bonus' : (settings.format || 'rotate');
+  const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.some(m => m.kind === 'singles'));
+  if (fmt === 'ladder' && !ladderRounds.length && !anyGames) fmt = 'rotate'; // first ladder round: random draw
+  if (fmt === 'swiss' && !anyGames) fmt = 'rotate';
+  const keys = fmt === 'ladder' ? singlesLadderKeys(ids, ladderRounds, rankOf, opts.inherit) : null;
+  // last round's opponent (any format) so back-to-back rematches are avoided
+  const lastOpp = new Map();
+  if (opts.lastRound) for (const m of opts.lastRound.matches || []) if (m.kind === 'singles') { lastOpp.set(m.t1[0], m.t2[0]); lastOpp.set(m.t2[0], m.t1[0]); }
+  const oc = (a, b) => { const n = history.opps.get(pk(a, b)) || 0; return n * n * 10 + (lastOpp.get(a) === b ? 25 : 0); };
+  const units = ids.map(id => ({ ids: [id], team: false }));
+  const unitEff = u => eff(u.ids[0]);
+  const none = () => '';
+  let best = null;
+  const tries = fmt === 'rotate' ? (N > 24 ? 160 : 260) : 60;
+  const deadline = Date.now() + (opts.budgetMs || 600);
+  for (let it = 0; it < tries; it++) {
+    if (best && Date.now() > deadline) break;
+    const pickS = chooseSitters(units, S, unitEff, none, false, rng);
+    if (!pickS) continue;
+    const { sit, chosen } = pickS;
+    let live = units.filter(u => !chosen.has(u)).map(u => u.ids[0]);
+    let pairs = [];
+    if (fmt === 'rotate') {
+      live = shuffle(live, rng);
+      for (let i = 0; i + 1 < live.length; i += 2) pairs.push([live[i], live[i + 1]]);
+      // local search: swap players between matches while it lowers repeat-opponent cost
+      for (let pass = 0; pass < 4; pass++) { let improved = false;
+        for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+          const [a, b] = pairs[i], [c, d] = pairs[j]; const cur = oc(a, b) + oc(c, d);
+          const o1 = oc(a, c) + oc(b, d), o2 = oc(a, d) + oc(b, c);
+          if (o1 < cur && o1 <= o2) { pairs[i] = [a, c]; pairs[j] = [b, d]; improved = true; }
+          else if (o2 < cur) { pairs[i] = [a, d]; pairs[j] = [b, c]; improved = true; }
+        }
+        if (!improved) break; }
+    } else {
+      // ordered formats: sort, then pair neighbours (match by record looks a few places ahead to avoid rematches)
+      const jit = new Map(live.map(id => [id, rng() * 0.01]));
+      const order = fmt === 'ladder'
+        ? live.slice().sort((a, b) => { const x = keys.get(a), y = keys.get(b); return x.pos - y.pos || x.tag - y.tag || rankOf(a) - rankOf(b) || jit.get(a) - jit.get(b); })
+        : live.slice().sort((a, b) => rankOf(a) - rankOf(b) || jit.get(a) - jit.get(b));
+      if (fmt === 'swiss') {
+        const left = order.slice();
+        while (left.length > 1) {
+          const a = left.shift(); let bi = 0, bc = Infinity;
+          for (let k = 0; k < Math.min(left.length, 4); k++) { const c = oc(a, left[k]) * 3 + k * 2; if (c < bc) { bc = c; bi = k; } }
+          pairs.push([a, left.splice(bi, 1)[0]]);
+        }
+      } else for (let i = 0; i + 1 < order.length; i += 2) pairs.push([order[i], order[i + 1]]);
+    }
+    const cost = pairs.reduce((n, [a, b]) => n + oc(a, b), 0) + sit.reduce((a, id) => a + eff(id) * 1000, 0);
+    if (!best || cost < best.cost) best = { cost, pairs, sit };
+  }
+  if (!best) return { matches: [], sitting: ids.slice(), notes: ['Could not build a round.'] };
+  if (best.sit.length) notes.push(best.sit.length === 1 ? 'One player has a bye this round.' : best.sit.length + ' players have a bye this round.');
+  const matches = best.pairs.map((p, i) => ({ court: courts[i], kind: 'singles', t1: [p[0]], t2: [p[1]] }));
+  return { matches, sitting: best.sit, notes, cost: best.cost, format: fmt };
 }
 
 // ---- sitter choice shared by every format: fewest effective sits first, fixed teams sit as a unit.
@@ -530,7 +624,11 @@ function teamStandings(session, ind) {
 function medalMatches(session, format, courts, activeIds) {
   const st = computeStandings(session).filter(s => activeIds.has(s.id));
   const notes = []; const ms = [];
-  if (format === 'teams') {
+  if (session.settings && session.settings.gameType === 'singles') {
+    if (st.length < 2) return { matches: [], notes: ['Need 2 checked-in players for a singles medal round.'] };
+    ms.push({ medal: 'gold', kind: 'singles', t1: [st[0].id], t2: [st[1].id] });
+    if (st.length >= 4) ms.push({ medal: 'bronze', kind: 'singles', t1: [st[2].id], t2: [st[3].id] });
+  } else if (format === 'teams') {
     const ts = teamStandings(session, st);
     // add best individual pairs is out of scope; use fixed teams only
     if (ts.length < 2) return { matches: [], notes: ['Need at least 2 fixed teams checked in for a team medal round.'] };
@@ -553,5 +651,5 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;

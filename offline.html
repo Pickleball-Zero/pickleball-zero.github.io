@@ -362,6 +362,26 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 @media (max-width:700px){.btn.sm{min-height:44px}summary{padding:10px 0}.site-foot a{display:inline-block;padding:12px 4px}
 .sessname{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15;font-size:14px}}
 
+/* Court-side phone board: compact court cards and a fixed progress bar during play */
+.playbar{display:none}
+@media (max-width:700px){
+  .courts{gap:8px}
+  .court{padding:8px 10px;border-radius:12px}
+  .court .cn{font-size:13px}.court .cn b{font-size:20px}
+  .court .team{font-size:17px;padding:2px 0}.court .team .sc{font-size:24px}
+  .court .vs{font-size:11px;line-height:1.1}
+  .court .editrow{margin-top:6px!important}
+  .court .editrow .btn{min-height:44px;padding:8px 14px}
+  body.hasbar main{padding-bottom:92px}
+  body.hasbar .site-foot{padding-bottom:84px}
+  .playbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.12)}
+  .playbar .pb-count{flex:1;font-weight:700;font-size:17px}
+  .playbar .btn{min-height:48px}
+  body.hasbar .toast:not(.top){bottom:88px}
+}
+@media print{.playbar{display:none!important}}
+.copyrow{margin-top:10px}
+
 </style>
 </head>
 <body>
@@ -2000,6 +2020,38 @@ function act(s, a, isAdmin) {
 }
 const yn0 = v => v ? 'yes' : 'no';
 // Local wall-clock time of the exporting device, e.g. "2026-12-07 12:37 PM" (entered_at stays UTC so imports round-trip).
+// Scoring progress for one round: games with a final score out of all games on court.
+function roundProgress(r) {
+  const ms = (r && r.matches) || [];
+  return { scored: ms.filter(m => m.status === 'final').length, total: ms.length };
+}
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function dayText(ms) { const d = new Date(ms); return DAYS[d.getDay()] + ' ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+// Plain-text results for sharing: name, date, top 3 (podium when the gold match is final, else the standings), each player's W-L, and an optional spectator link.
+function resultsText(s, opts = {}) {
+  const all = (s.standings || S.computeStandings(s)).filter(x => !x.removed && (x.gp > 0 || x.active)), st = all.some(x => x.gp > 0) ? all : [];
+  const played = st.filter(x => x.gp > 0);
+  const name = id => (s.players.find(p => p.id === id) || {}).name || '?';
+  const side = ids => ids.map(name).join(' & ');
+  const lines = [s.name || 'Pickleball session'];
+  const when = s.ended && s.endedAt ? s.endedAt : (s.rounds.find(r => r.startedAt) || {}).startedAt || s.created;
+  if (when) lines.push(dayText(when));
+  const done = s.rounds.filter(r => r.status === 'done' || (r.status === 'playing' && roundComplete(r))).length;
+  lines.push(s.ended ? 'Final results' : 'Standings so far (' + done + ' round' + (done === 1 ? '' : 's') + ' complete)');
+  const med = s.rounds.filter(r => r.type === 'medal' && r.status !== 'upcoming').pop();
+  const g = med && med.matches.find(m => m.medal === 'gold' && m.status === 'final');
+  const top = [];
+  if (g) {
+    const W = m => m.s1 > m.s2 ? m.t1 : m.t2, L = m => m.s1 > m.s2 ? m.t2 : m.t1;
+    const b = med.matches.find(m => m.medal === 'bronze' && m.status === 'final');
+    top.push(side(W(g)), side(L(g))); if (b) top.push(side(W(b)));
+  } else played.slice(0, 3).forEach(x => top.push(x.name));
+  if (top.length) { lines.push('', 'Top 3'); top.forEach((t, i) => lines.push((i + 1) + '. ' + t)); }
+  if (st.length) { lines.push('', 'Wins-losses'); st.forEach(x => lines.push(x.name + ' ' + x.w + '-' + x.l)); }
+  else lines.push('', 'No games yet.');
+  if (opts.link) lines.push('', 'Scores and standings: ' + opts.link);
+  return lines.join('\n');
+}
 function localStamp(ms) {
   if (!ms) return '';
   const d = new Date(ms), p = n => String(n).padStart(2, '0'), h = d.getHours();
@@ -2395,7 +2447,7 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { roundProgress, resultsText, loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3103,6 +3155,8 @@ function histHTML0(m, opts) {
   }).join('');
   return `<details class="hist" data-hid="${esc(m.id)}" ${openHist.has(m.id) ? 'open' : ''}><summary>History (${hist.length})</summary><ol>${items}</ol>${opts.admin || opts.watch ? '' : '<p class="small muted">Only the organizer can revert a score.</p>'}</details>`;
 }
+// The per-court Match length picker only shows once best-of is in use (session setting or any court in the round); single-game sessions set it in Settings.
+const boInUse = r => (S.settings.bestOf || 1) > 1 || (S.settings.bestOfMedal || 1) > 1 || !!(r && r.matches.some(x => (x.bestOf || 1) > 1));
 function courtCard(r, m, opts = {}) {
   const fin = m.status === 'final', ct = m.kind === 'cutthroat';
   const ed = opts.scorable ? editState(r, m, opts) : null;
@@ -3119,7 +3173,7 @@ function courtCard(r, m, opts = {}) {
   const sw1 = gs.filter(g => g[0] > g[1]).length, sw2 = gs.length - sw1;
   const boPill = bo > 1 ? `<span class="pill">Best of ${bo}</span>` : '';
   const gamesLine = bo > 1 && gs.length ? `<div class="small muted games">Games: ${gs.map(g => g[0] + '–' + g[1]).join(', ')}${fin ? '' : ` · series ${sw1}–${sw2} so far`}</div>` : '';
-  const lenPick = opts.pickLen && !ct && !fin && !gs.length && r.status !== 'done' ? `<label class="small lenpick">Match length <select data-mbo="${m.id}" aria-label="Match length for court ${esc(m.court)}">${[[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']].map(([k, l]) => `<option value="${k}" ${bo === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : '';
+  const lenPick = opts.pickLen && boInUse(r) && !ct && !fin && !gs.length && r.status !== 'done' ? `<label class="small lenpick">Match length <select data-mbo="${m.id}" aria-label="Match length for court ${esc(m.court)}">${[[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']].map(([k, l]) => `<option value="${k}" ${bo === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : '';
   let foot = gamesLine + lenPick;
   if (opts.scorable) {
     if (m.status === 'skipped') foot += `<span class="pill warn">Skipped</span>`;
@@ -3258,6 +3312,7 @@ function render() {
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
+  document.body.classList.toggle('hasbar', !!$('#playbar'));
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }
@@ -3278,7 +3333,7 @@ function renderPlayer() {
     ${meCard(ps, myId)}
     ${endedBanner()}
     ${podiumHTML()}
-    <h2>Final standings</h2><div class="card">${standingsTable()}</div>
+    <h2>Final standings</h2><div class="card">${standingsTable()}${copyResBtn()}</div>
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
     const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
@@ -3327,7 +3382,7 @@ function renderWatch() {
   const c = cur(), u = upc();
   const done = S.rounds.filter(r => r.status === 'done').reverse();
   if (S.ended) {
-    app.innerHTML = `${watchBanner()}${endedBanner()}${podiumHTML()}<h2>Final standings</h2><div class="card standings-watch">${standingsTable()}</div>${watchRounds(done)}`;
+    app.innerHTML = `${watchBanner()}${endedBanner()}${podiumHTML()}<h2>Final standings</h2><div class="card standings-watch">${standingsTable()}${copyResBtn()}</div>${watchRounds(done)}`;
     return;
   }
   const now = c
@@ -3502,6 +3557,7 @@ function openSeries(mid) {
   draw();
 }
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-copyres]')) { copyResults(); return; }
   const lk = e.target.closest('[data-locked]'); if (lk) { toast(lk.dataset.locked, 5000); return; }
   const hs = e.target.closest('details.hist > summary'); if (hs) { const d = hs.parentElement; if (d.dataset.hid) { if (d.open) openHist.delete(d.dataset.hid); else openHist.add(d.dataset.hid); } return; }
   const hb = e.target.closest('[data-hist]');
@@ -3547,13 +3603,13 @@ function endedBanner(opts) {
 function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
-    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}</div>`
+    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
       + (done.length ? `<h2>Rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, true, 'Sat out')).join('')}` : '');
   }
   const c = cur(), u = upc();
   let h = '';
   const hasResults = S.rounds.some(r => r.matches.some(m => m.status === 'final'));
-  if (hasResults) h += endSessionCard();
+  if (hasResults && !c) h += endSessionCard();
   if (S.demo) h += `<div class="warnbox">This is a <b>demo session</b> with made-up names. Delete it on the Data tab when you're done exploring.</div>`;
   const todo = checklist();
   if (!c && !S.rounds.some(r => r.status === 'done')) {
@@ -3582,10 +3638,26 @@ function adminBoard() {
   }
   h += podiumHTML();
   const started = !!(c || S.rounds.some(r => r.status === 'done'));
-  h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}</div>`;
+  h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}${hasResults ? copyResBtn() : ''}</div>`;
   const done = S.rounds.filter(r => r.status === 'done').reverse();
   if (done.length) h += `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, false, 'Sat out')).join('')}`;
+  if (hasResults && c) h += `<div id="endbottom">${endSessionCard()}</div>`;
+  if (c) h += playBar(c);
   return h;
+}
+// Phone-only bar fixed to the bottom of the screen while a round is on court (hidden on wider screens by CSS).
+function playBar(c) {
+  const pg = window.PLEngine.roundProgress(c), all = pg.total > 0 && pg.scored === pg.total;
+  return `<div class="playbar noprint" id="playbar" role="region" aria-label="Round progress"><span class="pb-count" id="pbcount"><b>${pg.scored}</b> of ${pg.total} scored</span><button class="btn ${all ? '' : 'sec'}" id="pbnext" data-act="${all ? 'advance' : 'advanceForce'}">Next round ▶</button></div>`;
+}
+const copyResBtn = () => `<div class="row noprint copyrow"><button type="button" class="btn sec" data-copyres>📋 Copy results</button></div>`;
+function copyResults() {
+  const t = window.PLEngine.resultsText(S, { link: LOCAL ? null : spectatorLink() });
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Results copied')).catch(() => {
+    const modal = $('#modal'); modal.hidden = false;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Results"><h2 style="margin-top:0">Results</h2><p class="small muted">Copy this text:</p><textarea id="restext" readonly rows="12" style="width:100%">${esc(t)}</textarea><div class="row"><button class="btn sec" id="resclose">Close</button></div></div>`;
+    $('#restext').select(); $('#resclose').onclick = () => { modal.hidden = true; modal.innerHTML = ''; };
+  });
 }
 function swapUI(r) {
   const inRound = [...r.matches.flatMap(m => [...m.t1, ...m.t2]), ...r.sitting];

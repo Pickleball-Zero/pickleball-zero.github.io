@@ -350,3 +350,23 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 /* Phones: 44px tap targets; the header shows up to two lines of the session name */
 @media (max-width:700px){.btn.sm{min-height:44px}summary{padding:10px 0}.site-foot a{display:inline-block;padding:12px 4px}
 .sessname{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15;font-size:14px}}
+
+/* Court-side phone board: compact court cards and a fixed progress bar during play */
+.playbar{display:none}
+@media (max-width:700px){
+  .courts{gap:8px}
+  .court{padding:8px 10px;border-radius:12px}
+  .court .cn{font-size:13px}.court .cn b{font-size:20px}
+  .court .team{font-size:17px;padding:2px 0}.court .team .sc{font-size:24px}
+  .court .vs{font-size:11px;line-height:1.1}
+  .court .editrow{margin-top:6px!important}
+  .court .editrow .btn{min-height:44px;padding:8px 14px}
+  body.hasbar main{padding-bottom:92px}
+  body.hasbar .site-foot{padding-bottom:84px}
+  .playbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:15;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:2px solid var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.12)}
+  .playbar .pb-count{flex:1;font-weight:700;font-size:17px}
+  .playbar .btn{min-height:48px}
+  body.hasbar .toast:not(.top){bottom:88px}
+}
+@media print{.playbar{display:none!important}}
+.copyrow{margin-top:10px}

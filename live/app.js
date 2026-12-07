@@ -547,6 +547,8 @@ function histHTML0(m, opts) {
   }).join('');
   return `<details class="hist" data-hid="${esc(m.id)}" ${openHist.has(m.id) ? 'open' : ''}><summary>History (${hist.length})</summary><ol>${items}</ol>${opts.admin || opts.watch ? '' : '<p class="small muted">Only the organizer can revert a score.</p>'}</details>`;
 }
+// The per-court Match length picker only shows once best-of is in use (session setting or any court in the round); single-game sessions set it in Settings.
+const boInUse = r => (S.settings.bestOf || 1) > 1 || (S.settings.bestOfMedal || 1) > 1 || !!(r && r.matches.some(x => (x.bestOf || 1) > 1));
 function courtCard(r, m, opts = {}) {
   const fin = m.status === 'final', ct = m.kind === 'cutthroat';
   const ed = opts.scorable ? editState(r, m, opts) : null;
@@ -563,7 +565,7 @@ function courtCard(r, m, opts = {}) {
   const sw1 = gs.filter(g => g[0] > g[1]).length, sw2 = gs.length - sw1;
   const boPill = bo > 1 ? `<span class="pill">Best of ${bo}</span>` : '';
   const gamesLine = bo > 1 && gs.length ? `<div class="small muted games">Games: ${gs.map(g => g[0] + '–' + g[1]).join(', ')}${fin ? '' : ` · series ${sw1}–${sw2} so far`}</div>` : '';
-  const lenPick = opts.pickLen && !ct && !fin && !gs.length && r.status !== 'done' ? `<label class="small lenpick">Match length <select data-mbo="${m.id}" aria-label="Match length for court ${esc(m.court)}">${[[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']].map(([k, l]) => `<option value="${k}" ${bo === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : '';
+  const lenPick = opts.pickLen && boInUse(r) && !ct && !fin && !gs.length && r.status !== 'done' ? `<label class="small lenpick">Match length <select data-mbo="${m.id}" aria-label="Match length for court ${esc(m.court)}">${[[1, 'Single game'], [3, 'Best of 3'], [5, 'Best of 5']].map(([k, l]) => `<option value="${k}" ${bo === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : '';
   let foot = gamesLine + lenPick;
   if (opts.scorable) {
     if (m.status === 'skipped') foot += `<span class="pill warn">Skipped</span>`;
@@ -702,6 +704,7 @@ function render() {
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
+  document.body.classList.toggle('hasbar', !!$('#playbar'));
   restoreInputs(snap); tickTimers(); markRoundsSeen();
   if (pin) { window.scrollTo(x, y); requestAnimationFrame(() => window.scrollTo(x, y)); }
 }
@@ -722,7 +725,7 @@ function renderPlayer() {
     ${meCard(ps, myId)}
     ${endedBanner()}
     ${podiumHTML()}
-    <h2>Final standings</h2><div class="card">${standingsTable()}</div>
+    <h2>Final standings</h2><div class="card">${standingsTable()}${copyResBtn()}</div>
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
     const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
@@ -771,7 +774,7 @@ function renderWatch() {
   const c = cur(), u = upc();
   const done = S.rounds.filter(r => r.status === 'done').reverse();
   if (S.ended) {
-    app.innerHTML = `${watchBanner()}${endedBanner()}${podiumHTML()}<h2>Final standings</h2><div class="card standings-watch">${standingsTable()}</div>${watchRounds(done)}`;
+    app.innerHTML = `${watchBanner()}${endedBanner()}${podiumHTML()}<h2>Final standings</h2><div class="card standings-watch">${standingsTable()}${copyResBtn()}</div>${watchRounds(done)}`;
     return;
   }
   const now = c
@@ -946,6 +949,7 @@ function openSeries(mid) {
   draw();
 }
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-copyres]')) { copyResults(); return; }
   const lk = e.target.closest('[data-locked]'); if (lk) { toast(lk.dataset.locked, 5000); return; }
   const hs = e.target.closest('details.hist > summary'); if (hs) { const d = hs.parentElement; if (d.dataset.hid) { if (d.open) openHist.delete(d.dataset.hid); else openHist.add(d.dataset.hid); } return; }
   const hb = e.target.closest('[data-hist]');
@@ -991,13 +995,13 @@ function endedBanner(opts) {
 function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
-    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}</div>`
+    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
       + (done.length ? `<h2>Rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, true, 'Sat out')).join('')}` : '');
   }
   const c = cur(), u = upc();
   let h = '';
   const hasResults = S.rounds.some(r => r.matches.some(m => m.status === 'final'));
-  if (hasResults) h += endSessionCard();
+  if (hasResults && !c) h += endSessionCard();
   if (S.demo) h += `<div class="warnbox">This is a <b>demo session</b> with made-up names. Delete it on the Data tab when you're done exploring.</div>`;
   const todo = checklist();
   if (!c && !S.rounds.some(r => r.status === 'done')) {
@@ -1026,10 +1030,26 @@ function adminBoard() {
   }
   h += podiumHTML();
   const started = !!(c || S.rounds.some(r => r.status === 'done'));
-  h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}</div>`;
+  h += `<h2>Standings</h2><div class="card">${started ? rankByPicker() : ''}${standingsTable()}${hasResults ? copyResBtn() : ''}</div>`;
   const done = S.rounds.filter(r => r.status === 'done').reverse();
   if (done.length) h += `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, false, 'Sat out')).join('')}`;
+  if (hasResults && c) h += `<div id="endbottom">${endSessionCard()}</div>`;
+  if (c) h += playBar(c);
   return h;
+}
+// Phone-only bar fixed to the bottom of the screen while a round is on court (hidden on wider screens by CSS).
+function playBar(c) {
+  const pg = window.PLEngine.roundProgress(c), all = pg.total > 0 && pg.scored === pg.total;
+  return `<div class="playbar noprint" id="playbar" role="region" aria-label="Round progress"><span class="pb-count" id="pbcount"><b>${pg.scored}</b> of ${pg.total} scored</span><button class="btn ${all ? '' : 'sec'}" id="pbnext" data-act="${all ? 'advance' : 'advanceForce'}">Next round ▶</button></div>`;
+}
+const copyResBtn = () => `<div class="row noprint copyrow"><button type="button" class="btn sec" data-copyres>📋 Copy results</button></div>`;
+function copyResults() {
+  const t = window.PLEngine.resultsText(S, { link: LOCAL ? null : spectatorLink() });
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Results copied')).catch(() => {
+    const modal = $('#modal'); modal.hidden = false;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Results"><h2 style="margin-top:0">Results</h2><p class="small muted">Copy this text:</p><textarea id="restext" readonly rows="12" style="width:100%">${esc(t)}</textarea><div class="row"><button class="btn sec" id="resclose">Close</button></div></div>`;
+    $('#restext').select(); $('#resclose').onclick = () => { modal.hidden = true; modal.innerHTML = ''; };
+  });
 }
 function swapUI(r) {
   const inRound = [...r.matches.flatMap(m => [...m.t1, ...m.t2]), ...r.sitting];

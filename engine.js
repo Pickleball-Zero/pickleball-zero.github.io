@@ -820,6 +820,38 @@ function act(s, a, isAdmin) {
 }
 const yn0 = v => v ? 'yes' : 'no';
 // Local wall-clock time of the exporting device, e.g. "2026-12-07 12:37 PM" (entered_at stays UTC so imports round-trip).
+// Scoring progress for one round: games with a final score out of all games on court.
+function roundProgress(r) {
+  const ms = (r && r.matches) || [];
+  return { scored: ms.filter(m => m.status === 'final').length, total: ms.length };
+}
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function dayText(ms) { const d = new Date(ms); return DAYS[d.getDay()] + ' ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+// Plain-text results for sharing: name, date, top 3 (podium when the gold match is final, else the standings), each player's W-L, and an optional spectator link.
+function resultsText(s, opts = {}) {
+  const all = (s.standings || S.computeStandings(s)).filter(x => !x.removed && (x.gp > 0 || x.active)), st = all.some(x => x.gp > 0) ? all : [];
+  const played = st.filter(x => x.gp > 0);
+  const name = id => (s.players.find(p => p.id === id) || {}).name || '?';
+  const side = ids => ids.map(name).join(' & ');
+  const lines = [s.name || 'Pickleball session'];
+  const when = s.ended && s.endedAt ? s.endedAt : (s.rounds.find(r => r.startedAt) || {}).startedAt || s.created;
+  if (when) lines.push(dayText(when));
+  const done = s.rounds.filter(r => r.status === 'done' || (r.status === 'playing' && roundComplete(r))).length;
+  lines.push(s.ended ? 'Final results' : 'Standings so far (' + done + ' round' + (done === 1 ? '' : 's') + ' complete)');
+  const med = s.rounds.filter(r => r.type === 'medal' && r.status !== 'upcoming').pop();
+  const g = med && med.matches.find(m => m.medal === 'gold' && m.status === 'final');
+  const top = [];
+  if (g) {
+    const W = m => m.s1 > m.s2 ? m.t1 : m.t2, L = m => m.s1 > m.s2 ? m.t2 : m.t1;
+    const b = med.matches.find(m => m.medal === 'bronze' && m.status === 'final');
+    top.push(side(W(g)), side(L(g))); if (b) top.push(side(W(b)));
+  } else played.slice(0, 3).forEach(x => top.push(x.name));
+  if (top.length) { lines.push('', 'Top 3'); top.forEach((t, i) => lines.push((i + 1) + '. ' + t)); }
+  if (st.length) { lines.push('', 'Wins-losses'); st.forEach(x => lines.push(x.name + ' ' + x.w + '-' + x.l)); }
+  else lines.push('', 'No games yet.');
+  if (opts.link) lines.push('', 'Scores and standings: ' + opts.link);
+  return lines.join('\n');
+}
 function localStamp(ms) {
   if (!ms) return '';
   const d = new Date(ms), p = n => String(n).padStart(2, '0'), h = d.getHours();
@@ -1215,6 +1247,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { roundProgress, resultsText, loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -27,6 +27,10 @@ Pick a format on the board before round 1 (or in Settings). You can switch mid-s
 
 **Bottom-court sit-outs** (Settings, doubles ladder formats): when the players don't fill the courts, the losers of the lowest court sit out first (fewest sits first, then the usual fair rotation), and waiting players come back in on the lowest court. Fixed teams sit out together. On by default for the Discovery ladder, off by default for the Up & down ladder. Round 1 uses the usual random sit-outs.
 
+**Court-side phone board**: on phones the court cards are compact, and while a round is on court a bar stays at the bottom of the screen with "x of N scored · Next round ▶" (if games are still unscored it asks before skipping them). Messages pop up above the bar. While a round is on court, the End session card sits at the bottom of the board (it is also on the Data tab). The per-court Match length picker only shows once best-of is in use; single-game sessions set it in Settings. Wider screens are unchanged.
+
+**Copy results** (organizer board once a score is in, and the final standings for the organizer, players and spectators): copies plain text with the session name and date, the top 3 (the podium once the gold match is final, otherwise the standings), each checked-in player's wins-losses, and the spectator link (not in one-device mode).
+
 **Score entry**: tap the team that won, then pick the losing score from one large list that only offers valid scores (game-to, win-by and time caps are respected). The winning score defaults to the game-to and can be raised for overtime (for example 13–11, where the only valid losing score is 11). A line above Save confirms the result ("Team A win 11–8"), and Save stays off until the pick is valid. **Type both scores** switches to plain number boxes; the server still checks every score. Cutthroat games keep their three score boxes.
 
 **Medals in the standings** appear once 3 regular rounds are complete (every game scored, or the round closed) or the session has ended, so early standings aren't over-read.

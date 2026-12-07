@@ -39,7 +39,7 @@ let S = null, route = null, KEY = null, tab = LS.get('pz-tab', 'board'), es = nu
 function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; }
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
-function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
+function toast(msg, ms = 2600) { const t = $('#toast'); const md = $('#modal'); t.classList.toggle('top', !!(md && !md.hidden)); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
 function parseRoute() {
   if (LOCAL) { const v = (location.hash.replace(/^#\/?/, '') || 'admin'); return { view: ['admin', 'tv', 'player', 'print', 'terms', 'watch'].includes(v) ? v : 'admin', id: window.PLLocal.currentId(), key: 'local' }; }
@@ -273,7 +273,7 @@ function setState(j) {
   lastLoad = Date.now();
   if (S && S.id === j.id && j.version < S.version) return;
   if (S && S.id === j.id && !j.claimed && S.claimed) { j.claimed = S.claimed; j.pcGen = S.pcGen; j.pcSet = S.pcSet; }
-  S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : '');
+  S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : ''); $('#sessname').title = S.name;
   if (REMOTE && route.view === 'player' && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   pinScroll = true; render(); pinScroll = false;
   if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
@@ -361,7 +361,8 @@ const rtSpan = (v, label) => `<span class="rt${v == null ? ' nr' : ''}" aria-lab
 // Game limit (players[].maxGames, from a Find a time answer or set by the organizer): "max N" next to the name.
 const maxOf = p => window.PLEngine.maxGamesOf(p);
 const maxTag = id => { const m = maxOf(P(id)); return m == null ? '' : ` <span class="pill maxg" title="Game limit: at most ${m} ${m === 1 ? 'game' : 'games'}">max ${m}</span>`; };
-const rtg = id => { const sg = SINGLES(); return rtSpan(ratingOf(P(id), sg), sg ? 'Singles' : 'Doubles'); };
+const anyRated = () => !!(S && S.players && S.players.some(p => ratingOf(p, false) != null || ratingOf(p, true) != null));
+const rtg = id => { const sg = SINGLES(), v = ratingOf(P(id), sg); if (v == null && !anyRated()) return ''; return rtSpan(v, sg ? 'Singles' : 'Doubles'); };
 // The ratings a player picked live on this device so they follow them to new sessions (alongside the last name used).
 const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr) }; };
 const saveProfile = (dr, sr, name) => { const old = profile(); LS.set('pz-profile', { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr }); };
@@ -613,11 +614,18 @@ function perGameHint() {
   return `<p class="small muted pghint" id="pghint">${on ? 'Per game: win %, average PD and average points per game, so players with more games aren’t ahead just for playing more.' : 'Totals: raw wins, point differential and points.'} ${why}</p>`;
 }
 const MEDAL = { gold: ['🥇', 'Gold'], silver: ['🥈', 'Silver'], bronze: ['🥉', 'Bronze'] };
-const medalIcon = m => m && MEDAL[m] ? `<span class="medal ${m}" role="img" aria-label="${MEDAL[m][1]} medal">${MEDAL[m][0]}</span>` : '';
+// Column medals show once MEDAL_MIN_ROUNDS regular rounds are complete (every game scored or the round closed), or when the session has ended (early standings are too noisy).
+const MEDAL_MIN_ROUNDS = 3;
+const medalsShown = () => !!S && (S.ended || S.rounds.filter(r => r.type === 'regular' && (r.status === 'done' || (r.status === 'playing' && r.matches.length && r.matches.every(m => m.status !== 'pending')))).length >= MEDAL_MIN_ROUNDS);
+let MED_ON = true;
+const medalIcon = m => MED_ON && m && MEDAL[m] ? `<span class="medal ${m}" role="img" aria-label="${MEDAL[m][1]} medal">${MEDAL[m][0]}</span>` : '';
 const sgn = n => (n > 0 ? '+' : '') + n;
 const f1 = n => { const v = Math.round(n * 10) / 10; return (Object.is(v, -0) ? 0 : v).toFixed(1); };
 const sf1 = n => { const v = Math.round(n * 10) / 10; return (v > 0 ? '+' : '') + (Object.is(v, -0) ? 0 : v).toFixed(1); };
-function standingsTable(limit) {
+// Medal visibility applies only while the standings table is built; other views (leagues, podium) keep their medals.
+function standingsTable(limit) { try { return standingsTableBody(limit); } finally { MED_ON = true; } }
+function standingsTableBody(limit) {
+  MED_ON = medalsShown();
   const rows = S.standings.filter(s => s.gp > 0 || s.active);
   if (!rows.length) return '<p class="muted">No games yet.</p>';
   const list = limit ? rows.slice(0, limit) : rows;
@@ -632,7 +640,7 @@ function standingsTable(limit) {
   const th = c => `<th${c[2] && rk(c[2]) ? rk(c[2]) : ''}${c[0] === 'GP' ? ' title="Games played"' : ''}>${c[0]}</th>`;
   const td = (c, s) => { const v = c[1](s); const med = typeof v === 'string' && v.indexOf('class="medal') >= 0; return `<td${c[2] && rk(c[2]) ? rk(c[2]) : ''}${med ? ' class="hasmedal"' : ''}>${v}</td>`.replace(/<td class="rk" class="hasmedal">/, '<td class="rk hasmedal">'); };
   const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)} ${rtg(s.id)}${champBadge(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
-  const hasMedals = rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
+  const hasMedals = MED_ON && rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
   const teams = S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>${pg ? 'PD/G' : 'PD'}</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${pg ? sf1(t.pdg || 0) : t.pd}</td></tr>`).join('')}</tbody></table></div>` : '';
   const legend = hasMedals ? `<p class="small muted medalkey" id="medalkey">🥇🥈🥉 Top 3 in each column, ranked on its own${pg ? ' (per game)' : ''}; ties share a medal, and a tie for gold means the next player gets bronze.</p>` : '';
   return `<div class="tablewrap"><table class="standtbl${pg ? ' pgmode' : ''}"><thead><tr><th>#</th><th>Player</th>${use.map(th).join('')}${limit ? '' : '<th>Sat</th>'}</tr></thead><tbody>${body}</tbody></table></div>${teams}${legend}${anyVerified() ? VLEGEND : ''}<p class="small muted" id="rankedby">${(pg ? RANK_LABEL_PG : RANK_LABEL)[by]} ${pg ? 'GP is games played; per-game values use scored games (a best-of series counts each game it played).' : ''} Fixed-team partners share their team's results.${S.settings.medalCounts ? '' : ' Medal games are not counted.'}</p>`;
@@ -784,10 +792,11 @@ function openScore(mid) {
   if (m.kind !== 'cutthroat' && (m.bestOf || 1) > 1) return openSeries(mid);
   const admin = route.view === 'admin';
   const ct = m.kind === 'cutthroat';
+  $('#toast').classList.remove('show');
   const modal = $('#modal'); modal.hidden = false;
   const side = (lbl, val, id) => `<div class="side"><div class="nm">${lbl}</div><div class="score-chips" role="group" aria-label="Set score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" class="chip-set" data-set="${id}" data-v="11" aria-label="Set score to 11">+11</button><button type="button" class="chip-set" data-set="${id}" data-v="6" aria-label="Set score to 6">+6</button></div><div class="stepper"><button type="button" data-step="${id}" data-d="-1" aria-label="minus 1">−1</button><input id="${id}" type="number" inputmode="numeric" min="0" max="99" value="${val}" aria-label="score for ${esc(lbl.replace(/<[^>]+>/g, ''))}"><button type="button" data-step="${id}" data-d="1" aria-label="plus 1">+1</button></div></div>`;
-  const sides = ct ? m.t1.map((id, i) => side(nm(id), m.scores ? m.scores[i] : 0, 'sc' + i)).join('') : side(sideText(m.t1), m.s1 ?? 0, 'sc0') + side(sideText(m.t2), m.s2 ?? 0, 'sc1');
-  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit score' : 'Enter score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} score</h2><p class="small muted">Game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p><div class="scorer">${sides}</div>
+  const sides = ct ? '<div class="scorer">' + m.t1.map((id, i) => side(nm(id), m.scores ? m.scores[i] : 0, 'sc' + i)).join('') + '</div>' : quickPickHTML(m, m.s1 ?? 0, m.s2 ?? 0);
+  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit score' : 'Enter score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} score</h2><p class="small muted">Game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p>${sides}
   ${ct ? '' : `<label class="chk"><input type="checkbox" id="capped" ${m.capped ? 'checked' : ''}> Time cap (game ended early on time)</label>`}
   ${admin ? `<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>` : ''}
   <div id="scerr" class="warnbox" hidden></div>
@@ -804,6 +813,7 @@ function openScore(mid) {
   modal.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const i = $('#' + b.dataset.set); if (i) { i.value = b.dataset.v; markChips(); } });
   modal.querySelectorAll('input[type=number]').forEach(i => { i.onfocus = () => i.select(); i.oninput = markChips; });
   markChips();
+  if (!ct) bindQuickPick(m, () => !!($('#capped') && $('#capped').checked), () => !!($('#force') && $('#force').checked), false);
   let baseAt = m.at;
   const save = async (over) => {
     const a = { type: admin ? 'setScoreAdmin' : 'score', matchId: m.id, by: admin ? 'Organizer' : (me() ? P(me()).name : 'Player'), baseAt: over ? over : baseAt };
@@ -819,6 +829,66 @@ function openScore(mid) {
   };
   $('#scsave').onclick = () => save();
 }
+// ---------- QUICK SCORE ENTRY (doubles and singles): tap who won; the winning score starts at "game to" (change it for
+// overtime); the losing score comes from one native list of valid scores. Typing both scores stays available.
+const plainSide = ids => ids.map(id => P(id).name).join(' & ');
+const typedSide = (lbl, val, id) => `<div class="side"><div class="nm">${lbl}</div><input id="${id}" type="number" inputmode="numeric" min="0" max="99" value="${val}" aria-label="Score for ${esc(String(lbl).replace(/<[^>]+>/g, ''))}"></div>`;
+function quickPickHTML(m, v1, v2) {
+  const t1 = sideText(m.t1), t2 = sideText(m.t2);
+  return `<div class="whowon" role="group" aria-label="Who won?"><p class="qlabel">Who won?</p><button type="button" class="wbtn" id="scw0" aria-pressed="false">${t1}</button><button type="button" class="wbtn" id="scw1" aria-pressed="false">${t2}</button></div>
+  <div id="scpick" class="scpick" hidden><label class="losel">Losing score<select id="sclose" class="bigsel"></select></label><label class="winsel">Winning score<select id="scwin"></select></label></div>
+  <p id="scconfirm" class="confirmline" aria-live="polite"></p>
+  <button type="button" class="btn sec sm typebtn" id="sctype" aria-expanded="false">⌨ Type both scores</button>
+  <div id="sctyped" class="scorer" hidden>${typedSide(t1, v1, 'sc0')}${typedSide(t2, v2, 'sc1')}</div>`;
+}
+function bindQuickPick(m, getCapped, getForce, fresh) {
+  const st = S.settings, E = window.PLEngine;
+  const i0 = $('#sc0'), i1 = $('#sc1'), wsel = $('#scwin'), lsel = $('#sclose'), pick = $('#scpick'), conf = $('#scconfirm'), typed = $('#sctyped'), tbtn = $('#sctype'), who = $('.whowon');
+  const names = k => plainSide(k ? m.t2 : m.t1), one = k => (k ? m.t2 : m.t1).length === 1;
+  let w = null;
+  const loose = () => getCapped() || getForce();
+  const fillWin = keep => {
+    const lo = loose() ? 1 : st.gameTo, hi = Math.min(99, st.gameTo + 15), cur = keep != null ? keep : (+wsel.value || st.gameTo);
+    wsel.innerHTML = ''; for (let v = lo; v <= hi; v++) wsel.add(new Option(String(v), String(v)));
+    wsel.value = String(Math.max(lo, Math.min(hi, cur)));
+  };
+  const fillLose = keep => {
+    const opts = E.loserChoices(st, +wsel.value, loose()), cur = keep != null ? String(keep) : lsel.value;
+    lsel.innerHTML = ''; lsel.add(new Option(opts.length ? 'Pick…' : 'None', ''));
+    opts.slice().reverse().forEach(v => lsel.add(new Option(String(v), String(v))));
+    lsel.value = cur !== '' && opts.includes(+cur) ? String(+cur) : (opts.length === 1 ? String(opts[0]) : '');
+  };
+  const update = () => {
+    const sv = $('#scsave'); let a = null, b = null, msg = '';
+    if (!typed.hidden) { a = i0.value === '' ? NaN : +i0.value; b = i1.value === '' ? NaN : +i1.value; if (!Number.isInteger(a) || !Number.isInteger(b)) msg = 'Type both scores.'; else if (a === b) msg = 'A game can’t end tied.'; }
+    else if (w == null) msg = 'Tap the team that won.';
+    else if (lsel.value === '') msg = 'Pick the losing score.';
+    else { const hi = +wsel.value, lo = +lsel.value; a = w === 0 ? hi : lo; b = w === 0 ? lo : hi; i0.value = a; i1.value = b; }
+    const good = !msg;
+    if (good) { const k = a > b ? 0 : 1; msg = `<b>${esc(names(k))}</b> ${one(k) ? 'wins' : 'win'} ${Math.max(a, b)}–${Math.min(a, b)}`; }
+    conf.innerHTML = msg; conf.classList.toggle('ok', good); if (sv) sv.disabled = !good;
+  };
+  const setW = k => { w = k; ['#scw0', '#scw1'].forEach((s, i) => $(s).setAttribute('aria-pressed', i === k ? 'true' : 'false')); pick.hidden = false; update(); };
+  $('#scw0').onclick = () => setW(0); $('#scw1').onclick = () => setW(1);
+  wsel.onchange = () => { fillLose(); update(); }; lsel.onchange = update;
+  [i0, i1].forEach(i => { i.oninput = update; i.onfocus = () => i.select(); });
+  tbtn.onclick = () => {
+    const open = typed.hidden; typed.hidden = !open; tbtn.setAttribute('aria-expanded', String(open));
+    tbtn.textContent = open ? 'Use the quick picker' : '⌨ Type both scores'; who.hidden = open; pick.hidden = open || w == null; update();
+  };
+  const rebuild = () => { fillWin(); fillLose(); update(); };
+  const cb = $('#capped'); if (cb) cb.addEventListener('change', rebuild);
+  const fb = $('#force'); if (fb) fb.addEventListener('change', rebuild);
+  fillWin(); fillLose();
+  // Editing a saved score: start from it (or from typed boxes when the picker can't show it).
+  const a0 = +i0.value, b0 = +i1.value;
+  if (!fresh && m.status === 'final' && a0 !== b0) {
+    const k = a0 > b0 ? 0 : 1, hi = Math.max(a0, b0), lo = Math.min(a0, b0);
+    fillWin(hi); fillLose(lo);
+    if (+wsel.value === hi && lsel.value === String(lo)) setW(k); else tbtn.click();
+  }
+  update();
+}
 // ---------- SERIES SCORE MODAL (best of 3 / 5): one game at a time, same +11 / +6 chips
 function scoreSideHTML(lbl, val, id) {
   const plain = esc(String(lbl).replace(/<[^>]+>/g, ''));
@@ -827,6 +897,7 @@ function scoreSideHTML(lbl, val, id) {
 function openSeries(mid) {
   const find = () => { for (const rr of S.rounds) for (const mm of rr.matches) if (mm.id === mid) return { r: rr, m: mm }; return {}; };
   const admin = route.view === 'admin';
+  $('#toast').classList.remove('show');
   const modal = $('#modal'); modal.hidden = false;
   const close = () => { modal.hidden = true; modal.innerHTML = ''; };
   const draw = () => {
@@ -839,7 +910,7 @@ function openSeries(mid) {
     const rowHTML = (g, i) => `<div class="gedit" data-gi="${i}"><b class="gl">Game ${i + 1}</b><input id="g${i}a" type="number" inputmode="numeric" min="0" max="99" value="${+g[0]}" aria-label="Game ${i + 1} score for ${plain1}"><span aria-hidden="true">–</span><input id="g${i}b" type="number" inputmode="numeric" min="0" max="99" value="${+g[1]}" aria-label="Game ${i + 1} score for ${plain2}"><label class="chk capk"><input type="checkbox" id="g${i}c" ${g[2] ? 'checked' : ''}> Cap</label><button type="button" class="btn bad sm rmgame" data-rmgame="${i}" aria-label="Remove game ${i + 1}">✕</button></div>`;
     modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit series score' : 'Enter series score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} · Best of ${bo}</h2><p class="small muted">First to ${need} games wins. Each game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p>
     <div class="seriesbox" aria-live="polite"><div class="small"><b>${t1}</b> ${w1}–${w2} <b>${t2}</b></div>${gs.length ? `<p class="small muted" style="margin:6px 0 2px">Change any game below, or ✕ to remove it, then tap Save changes.</p><div class="gamelist">${gs.map(rowHTML).join('')}</div>` : '<p class="small muted">No games yet.</p>'}${decided ? `<p><span class="pill ok">Series decided</span> ${w1 > w2 ? t1 : t2} won ${Math.max(w1, w2)}–${Math.min(w1, w2)}.</p>` : ''}</div>
-    ${decided ? '' : `<h3 style="margin:10px 0 0">Game ${gs.length + 1}</h3><div class="scorer">${scoreSideHTML(t1, 0, 'sc0')}${scoreSideHTML(t2, 0, 'sc1')}</div><label class="chk"><input type="checkbox" id="capped"> Time cap (this game ended early on time)</label>${admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}`}
+    ${decided ? '' : `<h3 style="margin:10px 0 0">Game ${gs.length + 1}</h3>${quickPickHTML(m, 0, 0)}<label class="chk"><input type="checkbox" id="capped"> Time cap (this game ended early on time)</label>${admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}`}
     ${decided && admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}
     <div id="scerr" class="warnbox" hidden></div>
     <div class="row" style="margin-top:12px">${decided ? '' : `<button class="btn grow" id="scsave">Save game ${gs.length + 1}</button>`}${gs.length ? `<button class="btn ${decided ? 'grow' : 'sec'}" id="scedit">Save changes</button>` : ''}${gs.length ? '<button class="btn sec" id="scundo">Remove last game</button>' : ''}<button class="btn sec" id="sccancel">${decided ? 'Done' : 'Close'}</button></div></div>`;
@@ -849,6 +920,7 @@ function openSeries(mid) {
     modal.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { const i = $('#' + b.dataset.set); if (i) { i.value = b.dataset.v; markChips(); } });
     modal.querySelectorAll('input[type=number]').forEach(i => { i.onfocus = () => i.select(); i.oninput = markChips; });
     markChips();
+    if ($('#scw0')) bindQuickPick(m, () => !!($('#capped') && $('#capped').checked), () => !!($('#force') && $('#force').checked), true);
     const send = async (games, baseAt) => {
       const { m: cur0 } = find();
       const a = { type: admin ? 'setScoreAdmin' : 'score', matchId: mid, by: admin ? 'Organizer' : (me() ? P(me()).name : 'Player'), baseAt: baseAt != null ? baseAt : (cur0 ? cur0.at : null), games };

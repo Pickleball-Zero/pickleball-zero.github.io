@@ -213,6 +213,18 @@ function upcomingStale(s, u) {
   const courts = new Set(s.courts);
   return u.matches.some(m => [...m.t1, ...m.t2].some(id => !a.has(id)) || !courts.has(m.court)) || active(s).some(p => !u.sitting.includes(p.id) && !u.matches.some(m => [...m.t1, ...m.t2].includes(p.id)));
 }
+// Valid losing scores for a winning score, under the session's game-to / win-by rules (the same rules validScore checks).
+// capped (time cap, or an organizer override) allows any lower score.
+function loserChoices(st, win, capped) {
+  const gameTo = +st.gameTo || 11, winBy = +st.winBy || 1; win = +win;
+  if (!Number.isInteger(win) || win < 1 || win > 99) return [];
+  const out = [];
+  if (capped) { for (let v = 0; v < win; v++) out.push(v); return out; }
+  if (win < gameTo) return out;
+  if (win === gameTo) { for (let v = 0; v <= gameTo - winBy; v++) out.push(v); return out; }
+  if (win - winBy >= 0) out.push(win - winBy);
+  return out;
+}
 function validScore(s, a, b, capped) {
   const { gameTo, winBy } = s.settings;
   if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b < 0 || a > 99 || b > 99) return 'Scores must be whole numbers.';
@@ -807,11 +819,17 @@ function act(s, a, isAdmin) {
   syncChampion(s);
 }
 const yn0 = v => v ? 'yes' : 'no';
+// Local wall-clock time of the exporting device, e.g. "2026-12-07 12:37 PM" (entered_at stays UTC so imports round-trip).
+function localStamp(ms) {
+  if (!ms) return '';
+  const d = new Date(ms), p = n => String(n).padStart(2, '0'), h = d.getHours();
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + ((h % 12) || 12) + ':' + p(d.getMinutes()) + ' ' + (h < 12 ? 'AM' : 'PM');
+}
 function csv(s) {
   const nm = id => (s.players.find(p => p.id === id) || {}).name || '?';
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const rows = [['round', 'type', 'court', 'kind', 'medal', 'team1', 'team2', 'score1', 'score2', 'status', 'capped', 'entered_by', 'entered_at', 'format', 'bestof', 'games', 'edited']];
-  for (const r of s.rounds) for (const m of r.matches) rows.push([r.n, r.type, m.court, m.kind, m.medal || '', m.t1.map(nm).join(' & '), m.t2.map(nm).join(' & '), m.kind === 'cutthroat' ? (m.scores || []).join('/') : (m.s1 ?? ''), m.kind === 'cutthroat' ? '' : (m.s2 ?? ''), r.status === 'upcoming' ? 'upcoming' : m.status, m.capped ? 'yes' : '', m.by || '', m.at ? new Date(m.at).toISOString() : '', r.format || '', bestOfOf(m) > 1 ? bestOfOf(m) : '', (m.games || []).map(g => g[0] + '-' + g[1] + (g[2] ? 'c' : '')).join('/'), isEdited(m) ? 'yes' : '']);
+  const rows = [['round', 'type', 'court', 'kind', 'medal', 'team1', 'team2', 'score1', 'score2', 'status', 'capped', 'entered_by', 'entered_at', 'format', 'bestof', 'games', 'edited', 'entered_local']];
+  for (const r of s.rounds) for (const m of r.matches) rows.push([r.n, r.type, m.court, m.kind, m.medal || '', m.t1.map(nm).join(' & '), m.t2.map(nm).join(' & '), m.kind === 'cutthroat' ? (m.scores || []).join('/') : (m.s1 ?? ''), m.kind === 'cutthroat' ? '' : (m.s2 ?? ''), r.status === 'upcoming' ? 'upcoming' : m.status, m.capped ? 'yes' : '', m.by || '', m.at ? new Date(m.at).toISOString() : '', r.format || '', bestOfOf(m) > 1 ? bestOfOf(m) : '', (m.games || []).map(g => g[0] + '-' + g[1] + (g[2] ? 'c' : '')).join('/'), isEdited(m) ? 'yes' : '', localStamp(m.at)]);
   // The trailing columns are new: win %, PD and PF per game, whether per-game ranking is in use, and the category medals.
   const stRows = S.computeStandings(s), pgUse = S.perGameOn(s, stRows);
   const f1 = v => (Math.round(v * 10) / 10).toFixed(1);
@@ -1197,6 +1215,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -27,9 +27,17 @@ Pick a format on the board before round 1 (or in Settings). You can switch mid-s
 
 **Bottom-court sit-outs** (Settings, doubles ladder formats): when the players don't fill the courts, the losers of the lowest court sit out first (fewest sits first, then the usual fair rotation), and waiting players come back in on the lowest court. Fixed teams sit out together. On by default for the Discovery ladder, off by default for the Up & down ladder. Round 1 uses the usual random sit-outs.
 
+**Score entry**: tap the team that won, then pick the losing score from one large list that only offers valid scores (game-to, win-by and time caps are respected). The winning score defaults to the game-to and can be raised for overtime (for example 13–11, where the only valid losing score is 11). A line above Save confirms the result ("Team A win 11–8"), and Save stays off until the pick is valid. **Type both scores** switches to plain number boxes; the server still checks every score. Cutthroat games keep their three score boxes.
+
+**Medals in the standings** appear once 3 regular rounds are complete (every game scored, or the round closed) or the session has ended, so early standings aren't over-read.
+
+**Ratings**: when nobody in the session is rated, the NR badges are hidden on the board, standings, TV and spectator views. The Players tab still shows the rating button for each player.
+
+**CSV times**: `entered_at` stays in UTC (import uses it); a last column, `entered_local`, shows the same time in the device's local time. Older files still import.
+
 **Rank by** (Settings → Ranking, or on the board before round 1): wins (win %, default), total points scored, or point differential. Each falls back through the other measures. The label under the standings names the choice, and bonus rounds, medal seeding and the ladder's first round follow it. Tip: points are fairest when every game is the same length.
 
-**Match length** (board before round 1, or Settings): single game, best of 3 or best of 5. Medal/finale games can have their own length, and each court's match can be changed before it is scored. A series is entered one game at a time (the +11/+6 chips work per game). Standings count match wins; every game's score feeds points scored and point differential. Next round and End session wait for undecided series. Changing the length applies to rounds that haven't started. CSV export adds `bestof` and `games` columns; older files still import. /live/ needs migration `005_best_of_series.sql`.
+**Match length** (board before round 1, or Settings): single game, best of 3 or best of 5. Medal/finale games can have their own length, and each court's match can be changed before it is scored. A series is entered one game at a time with the same quick picker. Standings count match wins; every game's score feeds points scored and point differential. Next round and End session wait for undecided series. Changing the length applies to rounds that haven't started. CSV export adds `bestof` and `games` columns; older files still import. /live/ needs migration `005_best_of_series.sql`.
 
 The multi-phone home page keeps a private list of sessions opened on that device. A missing session is marked “no longer available.” You can remove any entry from the list (it is not deleted for anyone else).
 

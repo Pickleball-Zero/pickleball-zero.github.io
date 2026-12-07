@@ -333,3 +333,20 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .syncinfo { margin-top: .5rem; }
 .syncinfo p { margin: .4rem 0 0; }
 .champban{border:3px solid #d4a017;background:linear-gradient(135deg,rgba(212,160,23,.18),transparent 60%)}.champban .champnames{font-size:1.35em;font-weight:900;margin:6px 0}.champwatch{border-left:4px solid #d4a017}.champbadge{white-space:nowrap}
+/* Quick score entry */
+.whowon{display:grid;gap:10px;margin:8px 0}.qlabel{margin:0;font-weight:800}
+.wbtn{min-height:56px;border:2px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;font-size:18px;font-weight:800;padding:10px 14px;text-align:left;cursor:pointer}
+.wbtn[aria-pressed=true]{border-color:var(--brand);background:var(--chip);box-shadow:inset 0 0 0 2px var(--brand)}
+.wbtn[aria-pressed=true]::before{content:'✓ ';color:var(--brand)}
+.scpick{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:8px 0}
+.scpick label{display:flex;flex-direction:column;gap:4px;font-weight:700}
+.bigsel{font-size:26px;font-weight:900;min-height:60px;min-width:6.5em}
+.winsel select{min-height:48px;font-size:18px}
+.confirmline{min-height:1.4em;margin:10px 0 4px;font-size:18px}.confirmline.ok{color:var(--brand)}
+.typebtn{margin-top:6px}
+#sctyped .side input{font-size:24px;font-weight:900;width:5em;min-height:52px;text-align:center}
+/* Toasts move to the top while a dialog is open, so they never cover its buttons */
+.toast.top{top:76px;bottom:auto;z-index:1000}
+/* Phones: 44px tap targets; the header shows up to two lines of the session name */
+@media (max-width:700px){.btn.sm{min-height:44px}summary{padding:10px 0}.site-foot a{display:inline-block;padding:12px 4px}
+.sessname{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.15;font-size:14px}}

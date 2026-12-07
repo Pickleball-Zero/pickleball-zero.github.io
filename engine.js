@@ -10,6 +10,15 @@ function cleanName(v, max) {
   return Array.from(s).slice(0, max || 60).join('').trim();
 }
 const NAME_MAX = { session: 60, player: 30 };
+// Self-reported skill / DUPR level: a number 2.000-8.000 with at most 3 decimals. null/''/undefined = NR (not rated).
+// Returns null for NR, a number for a valid rating, or undefined when the input is not acceptable.
+function normRating(v) {
+  if (v == null || v === '' || (typeof v === 'string' && /^\s*(nr)?\s*$/i.test(v))) return null;
+  const t = typeof v === 'number' ? String(v) : String(v).trim();
+  if (!/^\d{1,2}(\.\d{1,3})?$/.test(t) && !/^\.\d{1,3}$/.test(t)) return undefined;
+  const n = Number(t);
+  return isFinite(n) && n >= 2 && n <= 8 ? Math.round(n * 1000) / 1000 : undefined;
+}
 function newSessionObj(id, adminKey, name, demo) {
   return {
     id, adminKey, name: name || 'Pickleball Zero', demo: !!demo, created: Date.now(), version: 1,
@@ -382,7 +391,7 @@ function leavePlayer(s, a, str) {
 }
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -413,6 +422,19 @@ function act(s, a, isAdmin) {
       if (a.g != null) p.g = ['M', 'F'].includes(a.g) ? a.g : '';
       if (a.active != null) p.active = !!a.active;
       if (a.name == null || a.g != null || a.active != null) regenUpcoming(s);
+      break;
+    }
+    case 'setRating': {
+      // organizer sets or clears (null) a player's doubles (dr) and/or singles (sr) rating; keys that are absent stay as they are
+      const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
+      const ch = [];
+      for (const [k, f, label] of [['dr', 'rd', 'doubles'], ['sr', 'rs', 'singles']]) {
+        if (!(k in a)) continue;
+        const v = normRating(a[k]); if (v === undefined) throw new Error('Skill ratings must be from 2.000 to 8.000 (or NR).');
+        if (v == null) delete p[f]; else p[f] = v;
+        ch.push(label + ' ' + (v == null ? 'NR' : v));
+      }
+      if (ch.length) s.log.push({ at: Date.now(), msg: p.name + ' rating: ' + ch.join(', ') + '.' });
       break;
     }
     case 'removePlayer': {
@@ -956,6 +978,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

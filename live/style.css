@@ -286,3 +286,18 @@ td.hasmedal{white-space:nowrap}
 .pans{padding:4px 0;border-bottom:1px solid var(--line)}
 .gametype{align-items:center;gap:8px;margin:6px 0}
 .gametype .seg button[disabled]{opacity:.6;cursor:not-allowed}
+/* skill ratings */
+.rt{display:inline-block;margin-left:5px;padding:0 6px;min-width:2.1em;text-align:center;border-radius:8px;border:1px solid var(--brand);background:var(--chip);color:var(--ink);font:inherit;font-size:.72em;font-weight:800;line-height:1.5;vertical-align:.1em;white-space:nowrap}
+.rt.nr{border-color:var(--line);background:transparent;color:var(--muted);font-weight:600;opacity:.8}
+button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
+.claimbtn .rt{margin-left:auto}
+.ratingcard summary{cursor:pointer;min-height:32px}
+.ratingbox{border:1px dashed var(--line);border-radius:12px;padding:8px 10px}
+.rpick{margin:10px 0}.rhead{justify-content:space-between}
+.rchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.rchip{min-width:46px;min-height:40px;padding:4px 8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:800;cursor:pointer}
+.rchip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.rexactl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rexact{width:7.5em;min-height:40px;padding:4px 8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+.rerr{color:var(--bad);font-weight:700}
+.ptitle.untitled{font-style:italic;color:var(--muted)}

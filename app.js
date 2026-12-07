@@ -99,10 +99,12 @@ async function recheckClaim() {
 }
 async function claimName(pid) {
   const name = P(pid).name;
+  if (rpErr('claim')) { toast('Fix your skill rating first: a number from 2.000 to 8.000, or pick a level.', 4500); return; }
   if (!confirm(`You're playing as ${name}. This locks your name to this phone.`)) return;
   try {
     const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: route.pcode, p_player_id: pid });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+    await pushMyRating('claim', r.token, r.name);
     toast(`You're playing as ${r.name}`);
     render(); load();
   } catch (e) {
@@ -116,18 +118,22 @@ function renderClaim() {
   const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
   const taken = new Set(S.claimed || []);
   const btn = p => taken.has(p.id)
-    ? `<button type="button" class="claimbtn taken" data-claim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span><span class="pill">Taken</span></button>`
-    : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}${p.self ? ' ' + VCHK : ''}</span></button>`;
+    ? `<button type="button" class="claimbtn taken" data-claim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span> ${rtg(p.id)}<span class="pill">Taken</span></button>`
+    : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}${p.self ? ' ' + VCHK : ''}</span> ${rtg(p.id)}</button>`;
   const open = regOpen();
   const last = LS.get('pz-last-name', '') || '';
+  const rst = rpState('claim', profile());
+  const rdet = `<details class="card ratingcard" id="claimrating" ${claimRatingOpen ? 'open' : ''}><summary><b>Your skill level</b> <span class="small muted" id="claimrsum">optional · ${rpSummary(rst)}</span></summary><p class="small muted" style="margin:6px 0">Self-reported DUPR-style level, shown next to your name. NR = not rated. It is saved on this phone and follows you to new sessions.</p>${rpHTML('claim')}</details>`;
   const reg = !open ? `<p class="small muted" id="regclosed">Not on the list? Ask the organizer to add you.</p>`
     : (claimMode === 'new'
       ? `<div class="card regcard" id="regcard"><h2 style="margin-top:0">I'm new</h2><p class="small muted">Add your name to this session. The organizer can schedule you in the next round.</p>
         <label for="regname"><b>Your name</b></label><input id="regname" data-keep="regname" maxlength="30" autocomplete="nickname" autocapitalize="words" value="${esc(last)}" placeholder="First name and last initial">
         <div class="row" style="margin-top:8px"><span class="small muted">For mixed pairing (optional)</span><div class="seg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-rg="${g}" aria-pressed="${regG === g}">${l}</button>`).join('')}</div></div>
+        <div class="ratingbox" id="regrating" style="margin-top:10px"><b>Your skill level</b> <span class="small muted">optional · NR = not rated · saved on this phone</span>${rpHTML('claim')}</div>
         <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
       : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
   app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">Pick your name to see your games and enter your scores. Each name can be picked on one phone only.</p>
+  ${claimMode === 'new' && open ? '' : rdet}
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
   ${reg}
   <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id)}">Just watching</a></div>
@@ -136,6 +142,8 @@ function renderClaim() {
   const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
   const bk = $('#regback'); if (bk) bk.onclick = () => { claimMode = 'list'; render(); };
   app.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => { regG = b.dataset.rg; app.querySelectorAll('[data-rg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rg === regG))); });
+  rpBind(app, st => { const s = $('#claimrsum'); if (s) s.textContent = 'optional · ' + rpSummary(st); });
+  const cd = $('#claimrating'); if (cd) cd.ontoggle = () => { claimRatingOpen = cd.open; };
   const jb = $('#regjoin'); if (jb) jb.onclick = () => registerName($('#regname').value);
   const ri = $('#regname'); if (ri) ri.onkeydown = e => { if (e.key === 'Enter') registerName(ri.value); };
 }
@@ -145,11 +153,13 @@ async function registerName(raw) {
   const name = window.PLEngine.cleanName(raw, window.PLEngine.NAME_MAX.player);
   if (name.length < 2) { toast('Type your name (at least 2 characters).', 4000); return; }
   if (S.players.some(p => !p.removed && p.name.toLowerCase() === name.toLowerCase())) { toast('That name is already on the list. Pick it from the list, or add your last initial.', 5000); return; }
+  if (rpErr('claim')) { toast('Fix your skill rating first: a number from 2.000 to 8.000, or pick a level.', 4500); return; }
   if (!confirm(`Join as ${name}? This locks the name to this phone.`)) return;
   regBusy = true;
   try {
     const r = await window.PLRemote.rpc('pl_register', { p_id: S.id, p_code: route.pcode, p_name: name, p_g: regG || null });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+    await pushMyRating('claim', r.token, r.name);
     claimMode = 'list'; regG = '';
     toast(`You're in as ${r.name}`);
     await load();
@@ -341,6 +351,93 @@ const me = () => (REMOTE && !LS.get('pz-ptok-' + route.id, null)) ? '' : LS.get(
 const FMT_LABEL = { rotate: 'Rotate', ladder: 'Up & down ladder', swiss: 'Match by record' };
 const SINGLES = () => !!(S && S.settings && S.settings.gameType === 'singles');
 const STARTED = () => !!(S && S.rounds.some(r => r.status !== 'upcoming'));
+// ---------- self-reported skill ratings (DUPR-style). Stored on players as rd (doubles) / rs (singles); missing = NR.
+const RQ = [[null, 'NR'], [2, '2.0'], [2.5, '2.5'], [3, '3.0'], [3.5, '3.5'], [4, '4.0'], [4.5, '4.5'], [5, '5.0'], [5.5, '5.5+']];
+const fmtRating = v => v == null ? 'NR' : v === 5.5 ? '5.5+' : String(Math.round(v * 1000) / 1000).replace(/^(\d)$/, '$1.0');
+const nrOf = v => { const x = window.PLEngine.normRating(v); return x === undefined ? null : x; };
+const ratingOf = (p, singles) => p ? nrOf(singles ? p.rs : p.rd) : null;
+const rtSpan = (v, label) => `<span class="rt${v == null ? ' nr' : ''}" aria-label="${label} rating ${v == null ? 'not rated' : fmtRating(v)}" title="${label} rating">${fmtRating(v)}</span>`;
+const rtg = id => { const sg = SINGLES(); return rtSpan(ratingOf(P(id), sg), sg ? 'Singles' : 'Doubles'); };
+// The ratings a player picked live on this device so they follow them to new sessions (alongside the last name used).
+const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr) }; };
+const saveProfile = (dr, sr, name) => { const old = profile(); LS.set('pz-profile', { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr }); };
+// Picker state lives in memory (not the DOM) so screen refreshes never lose what someone is typing.
+const RPS = {};
+const rpState = (key, init) => (RPS[key] = RPS[key] || { dr: init.dr == null ? null : init.dr, sr: init.sr == null ? null : init.sr, drx: '', srx: '', dre: false, sre: false });
+const rpErr = key => !!(RPS[key] && (RPS[key].dre || RPS[key].sre));
+const rpSummary = st => `Doubles ${fmtRating(st.dr)} · Singles ${fmtRating(st.sr)}`;
+function rpHTML(key) {
+  const st = RPS[key];
+  return ['dr', 'sr'].map(k => {
+    const lab = k === 'dr' ? 'Doubles' : 'Singles', v = st[k], x = st[k + 'x'], bad = st[k + 'e'];
+    return `<div class="rpick" data-rp="${key}" data-rk="${k}"><div class="row rhead"><b>${lab} rating</b><span class="rval small muted">${bad ? 'Check the number' : fmtRating(v)}</span></div>
+    <div class="rchips" role="group" aria-label="${lab} level">${RQ.map(([q, l]) => `<button type="button" class="rchip" data-rq="${q == null ? '' : q}" aria-pressed="${!x && v === q}">${l}</button>`).join('')}</div>
+    <label class="small rexactl">or exact DUPR <input class="rexact" inputmode="decimal" autocomplete="off" maxlength="5" placeholder="2.000–8.000" value="${esc(x)}" aria-label="Exact ${lab.toLowerCase()} DUPR"></label>
+    <div class="small rerr" role="alert" ${bad ? '' : 'hidden'}>Use a number from 2.000 to 8.000, or pick a level.</div></div>`;
+  }).join('');
+}
+function rpBind(root, onchange) {
+  root.querySelectorAll('.rpick').forEach(box => {
+    const st = RPS[box.dataset.rp], k = box.dataset.rk; if (!st) return;
+    const upd = () => {
+      box.querySelectorAll('.rchip').forEach(b => { const q = b.dataset.rq === '' ? null : +b.dataset.rq; b.setAttribute('aria-pressed', String(!st[k + 'x'] && st[k] === q)); });
+      box.querySelector('.rval').textContent = st[k + 'e'] ? 'Check the number' : fmtRating(st[k]); box.querySelector('.rerr').hidden = !st[k + 'e'];
+      if (onchange) onchange(st);
+    };
+    box.querySelectorAll('.rchip').forEach(b => b.onclick = () => { st[k] = b.dataset.rq === '' ? null : +b.dataset.rq; st[k + 'x'] = ''; st[k + 'e'] = false; box.querySelector('.rexact').value = ''; upd(); });
+    box.querySelector('.rexact').oninput = e => {
+      st[k + 'x'] = e.target.value; const t = e.target.value.trim();
+      if (!t) { st[k] = null; st[k + 'e'] = false; } else { const v = window.PLEngine.normRating(t); if (v === undefined) st[k + 'e'] = true; else { st[k] = v; st[k + 'e'] = false; } }
+      upd();
+    };
+  });
+}
+// After a phone claims or registers: remember the ratings on this device and send them with the claim token. NR stays NR (nothing sent).
+async function pushMyRating(key, token, name) {
+  const st = RPS[key] || profile(); saveProfile(st.dr, st.sr, name); delete RPS[key];
+  if (st.dr == null && st.sr == null) return;
+  try { await window.PLRemote.rpc('pl_set_rating', { p_id: S.id, p_code: route.pcode, p_token: token, p_dr: st.dr, p_sr: st.sr }); }
+  catch (e) { toast('You’re in, but your rating could not be saved. Set it from the “Playing as” card.', 5000); }
+}
+let myEdit = false, claimRatingOpen = false;
+function myRatingCard(id) {
+  const p = P(id), d = ratingOf(p, false), s = ratingOf(p, true);
+  if (!myEdit) return `<div class="row small myrating" id="myrating"><span class="grow">Skill level: Doubles ${rtSpan(d, 'Doubles')} · Singles ${rtSpan(s, 'Singles')}</span><button type="button" class="btn sec sm" id="editrating">Edit</button></div>`;
+  rpState('me', { dr: d, sr: s });
+  return `<div id="myratingedit" class="ratingbox"><p class="small muted" style="margin:6px 0">Self-reported DUPR-style level, shown next to your name. NR = not rated. It is saved on this phone so it follows you to new sessions.</p>${rpHTML('me')}
+  <div class="row" style="margin-top:8px"><button type="button" class="btn grow" id="ratesave">Save rating</button><button type="button" class="btn sec" id="ratecancel">Cancel</button></div></div>`;
+}
+function bindMyRating() {
+  const eb = $('#editrating'); if (eb) eb.onclick = () => { myEdit = true; delete RPS.me; render(); };
+  const box = $('#myratingedit'); if (!box) return;
+  rpBind(box);
+  $('#ratecancel').onclick = () => { myEdit = false; delete RPS.me; render(); };
+  $('#ratesave').onclick = async () => {
+    if (rpErr('me')) { toast('Fix the rating first: a number from 2.000 to 8.000, or pick a level.', 4500); return; }
+    const st = RPS.me, btn = $('#ratesave'); btn.disabled = true;
+    try {
+      await window.PLRemote.rpc('pl_set_rating', { p_id: route.id, p_code: route.pcode, p_token: LS.get('pz-ptok-' + route.id, null), p_dr: st.dr, p_sr: st.sr });
+      saveProfile(st.dr, st.sr); myEdit = false; delete RPS.me; toast('Rating saved'); await load();
+    } catch (e) { toast((e && e.message) || 'Could not save your rating.', 5000); btn.disabled = false; }
+  };
+}
+// Organizer: set or clear (NR) anyone's rating from the roster.
+function openRating(pid) {
+  const p = P(pid); if (!p || p.name === '?') return;
+  delete RPS.org; rpState('org', { dr: ratingOf(p, false), sr: ratingOf(p, true) });
+  const modal = $('#modal'); modal.hidden = false;
+  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Skill rating"><h2 style="margin-top:0">${esc(p.name)} · skill level</h2>
+    <p class="small muted">Self-reported DUPR-style level. NR = not rated.${(S.claimed || []).includes(pid) ? ' This player can also change it from their phone.' : ''}</p>${rpHTML('org')}
+    <div id="rateerr" class="warnbox" hidden></div>
+    <div class="row" style="margin-top:12px"><button type="button" class="btn grow" id="rateok">Save</button><button type="button" class="btn bad" id="rateclear">Clear (NR)</button><button type="button" class="btn sec" id="ratecancel2">Cancel</button></div></div>`;
+  const close = () => { modal.hidden = true; modal.innerHTML = ''; delete RPS.org; };
+  rpBind(modal);
+  $('#ratecancel2').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
+  const go = async a => { try { await act(a); close(); toast('Rating updated'); } catch (e) { const b = $('#rateerr'); b.hidden = false; b.textContent = e.message; } };
+  $('#rateok').onclick = () => { if (rpErr('org')) { const b = $('#rateerr'); b.hidden = false; b.textContent = 'Use a number from 2.000 to 8.000, or pick a level.'; return; } go({ type: 'setRating', pid, dr: RPS.org.dr, sr: RPS.org.sr }); };
+  $('#rateclear').onclick = () => go({ type: 'setRating', pid, dr: null, sr: null });
+}
+window.PLRating = { RQ, fmtRating, profile, saveProfile, rpState, rpHTML, rpBind, rpErr, RPS };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
 // Formats offered for a game type (all three work for both; rotate means rotating partners in doubles, opponents in singles).
@@ -363,7 +460,7 @@ function fmtSeg(u) {
   return `<div class="seg fmtseg" role="group" aria-label="Next round type">${['rotate', 'ladder', 'swiss'].map(k => `<button data-fmt="${k}" aria-pressed="${S.nextMode === 'regular' && f === k && !med}">${k === 'rotate' ? 'Rotate' : k === 'ladder' ? 'Ladder' : 'By record'}</button>`).join('')}<button data-mode="bonus" aria-pressed="${S.nextMode === 'bonus' && !med}">Bonus</button></div>`;
 }
 function matchOf(r, id) { return r && r.matches.find(m => [...m.t1, ...m.t2].includes(id)); }
-function sideText(ids) { return ids.map(nmv).join(' &amp; '); }
+function sideText(ids, withRating) { return ids.map(id => nmv(id) + (withRating ? ' ' + rtg(id) : '')).join(' &amp; '); }
 
 // Why a match's score can or cannot be changed in this view. The organizer view and one-device mode can always edit; players
 // can only touch a match they are in (their "I am" pick), in the current round, while the session is open.
@@ -431,7 +528,7 @@ function courtCard(r, m, opts = {}) {
   const kind = (m.kind === 'singles' && !SINGLES() ? '<span class="pill">Singles</span>' : ct ? '<span class="pill">Cut-throat (3 players)</span>' : '') + (r && (r.format === 'ladder' || r.format === 'swiss') && (m.kind === 'doubles' || (SINGLES() && m.kind === 'singles')) && r.matches.find(x => x.kind === m.kind) === m ? '<span class="pill gold">▲ Top court</span>' : '');
   let body;
   if (ct) body = `<div class="team t1"><span class="nm">${m.t1.map((id, i) => nm(id) + (fin && m.scores ? ` <b>${m.scores[i]}</b>` : '')).join(' · ')}</span></div><div class="small muted">Each player keeps their own score. Counts as games played only.</div>`;
-  else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
+  else body = `<div class="team t1 ${w1 ? 'win' : ''}"><span class="nm">${sideText(m.t1, true)}</span><span class="sc">${fin ? m.s1 : ''}</span></div><div class="vs">vs</div><div class="team t2 ${w2 ? 'win' : ''}"><span class="nm">${sideText(m.t2, true)}</span><span class="sc">${fin ? m.s2 : ''}</span></div>`;
   if (fin && ed && ed.ok) body = `<div class="scoretap" role="button" tabindex="0" data-score="${esc(m.id)}" aria-label="Edit score for court ${esc(m.court)}">${body}</div>`;
   const bo = ct ? 1 : (m.bestOf || 1), gs = Array.isArray(m.games) ? m.games : [];
   const sw1 = gs.filter(g => g[0] > g[1]).length, sw2 = gs.length - sw1;
@@ -452,7 +549,7 @@ function courtCard(r, m, opts = {}) {
 }
 function sittingBox(r, label = 'Sitting out / sub') {
   if (!r.sitting || !r.sitting.length) return '';
-  return `<div class="sitting">🪑 ${label}: ${r.sitting.map(nm).join(', ')}</div>`;
+  return `<div class="sitting">🪑 ${label}: ${r.sitting.map(id => nm(id) + ' ' + rtg(id)).join(', ')}</div>`;
 }
 function timerHTML(r) {
   if (!r || !r.startedAt) return '';
@@ -506,7 +603,7 @@ function standingsTable(limit) {
   if (limit) use = pg ? cols.filter(c => ['W', 'L', 'Win %', 'PD/G', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF/G')) : cols.filter(c => ['W', 'L', 'PD', 'GP'].includes(c[0]) || (by === 'points' && c[0] === 'PF'));
   const th = c => `<th${c[2] && rk(c[2]) ? rk(c[2]) : ''}${c[0] === 'GP' ? ' title="Games played"' : ''}>${c[0]}</th>`;
   const td = (c, s) => { const v = c[1](s); const med = typeof v === 'string' && v.indexOf('class="medal') >= 0; return `<td${c[2] && rk(c[2]) ? rk(c[2]) : ''}${med ? ' class="hasmedal"' : ''}>${v}</td>`.replace(/<td class="rk" class="hasmedal">/, '<td class="rk hasmedal">'); };
-  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
+  const body = list.map((s, i) => `<tr><td>${i + 1}</td><td>${esc(s.name)}${vchk(s.id)} ${rtg(s.id)}${s.active ? '' : ' <span class="small muted">(out)</span>'}</td>${use.map(c => td(c, s)).join('')}${limit ? '' : `<td>${s.sits}</td>`}</tr>`).join('');
   const hasMedals = rows.some(s => s.medals && (s.medals.w || s.medals.pd || s.medals.pf));
   const teams = S.teamStandings.length && !limit ? `<h3>Fixed teams</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th><th>${pg ? 'PD/G' : 'PD'}</th></tr></thead><tbody>${S.teamStandings.map((t, i) => `<tr><td>${i + 1}</td><td>${esc(t.name)}</td><td>${t.w}</td><td>${t.l}</td><td>${pg ? sf1(t.pdg || 0) : t.pd}</td></tr>`).join('')}</tbody></table></div>` : '';
   const legend = hasMedals ? `<p class="small muted medalkey" id="medalkey">🥇🥈🥉 Top 3 in each column, ranked on its own${pg ? ' (per game)' : ''}; ties share a medal, and a tie for gold means the next player gets bronze.</p>` : '';
@@ -544,7 +641,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender
 
 // ---------- PLAYER VIEW
 function meCard(ps, myId) {
-  if (REMOTE) return myId ? `<div class="card row playingas" id="playingas"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>` : '';
+  if (REMOTE) return myId ? `<div class="card playingas" id="playingas"><div class="row"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>${myRatingCard(myId)}</div>` : '';
   return `<div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
 }
 function renderPlayer() {
@@ -559,7 +656,7 @@ function renderPlayer() {
     <h2>Final standings</h2><div class="card">${standingsTable()}</div>
     <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div></div>`;
     const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
-    const swb = $('#switchme'); if (swb) swb.onclick = switchName;
+    const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
     const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
     return;
@@ -585,7 +682,7 @@ function renderPlayer() {
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
   <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
   const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
-    const swb = $('#switchme'); if (swb) swb.onclick = switchName;
+    const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
   $('#sharebtn').onclick = sharePlayer;
 }
 async function sharePlayer() { const u = playerLink(); if (!u) { toast('The player link is not ready yet. Try again in a moment.'); return; } if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
@@ -834,7 +931,7 @@ function adminPlayers() {
     const claimTag = !REMOTE ? '' : claimed.has(p.id)
       ? `<span class="pill claimed" data-claimstate="${p.id}">📱 Claimed</span><button class="btn sec sm" data-release="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`
       : `<span class="pill unclaimed" data-claimstate="${p.id}">Unclaimed</span>`;
-    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
+    h += `<div class="pl ${p.active ? '' : 'out'}"><button class="btn sm ${p.active ? '' : 'sec'}" data-in="${p.id}" aria-pressed="${p.active}" style="min-width:64px">${p.active ? 'In' : 'Out'}</button><div class="pl-name${partner ? ' has-team' : ''}"><div class="pl-namefield${verified(p.id) ? ' verified' : ''}"><input class="nm" data-pname="${p.id}" value="${esc(p.name)}" aria-label="Name">${verified(p.id) ? VCHK : ''}${teamIcon}</div>${leftTag}${p.self ? '<span class="pill selfreg" data-selfreg="' + p.id + '">Self-registered</span>' : ''}${claimTag}<button type="button" class="rt ratebtn${ratingOf(p, SINGLES()) == null ? ' nr' : ''}" data-rate="${p.id}" aria-label="${SINGLES() ? 'Singles' : 'Doubles'} rating ${fmtRating(ratingOf(p, SINGLES()))} for ${esc(p.name)}. Tap to change." title="${SINGLES() ? 'Singles' : 'Doubles'} rating. Tap to change.">${fmtRating(ratingOf(p, SINGLES()))}</button>${leaveBtn}</div><div class="pl-right"><div class="seg" role="group" aria-label="Gender">${['M', 'F', ''].map(g => `<button data-g="${g}" data-pid="${p.id}" aria-pressed="${p.g === g}">${g || '–'}</button>`).join('')}</div><span class="pl-stat small" title="games played / rounds sat"><span class="fair" style="${low ? 'background:var(--warn);color:#fff' : ''}">${s.gp}</span> games · ${s.sits} sat</span>${played.has(p.id) ? `<button class="btn bad sm" data-rm="${p.id}" disabled aria-disabled="true" title="Already played. Use Leave instead." aria-label="Remove ${esc(p.name)} (not available: already played)">✕</button>` : `<button class="btn bad sm" data-rm="${p.id}" aria-label="Remove ${esc(p.name)}">✕</button>`}</div></div>`;
   }
   h += `</div></div>`;
   const free = ps.filter(p => !teamOf(p.id));
@@ -1023,6 +1120,7 @@ function bindAdmin() {
   app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const id = b.dataset.swap; act({ type: 'swap', roundId: id, a: $(`[data-swapa="${id}"]`).value, b: $(`[data-swapb="${id}"]`).value }); });
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
+  app.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => openRating(b.dataset.rate));
   app.querySelectorAll('[data-release]').forEach(b => b.onclick = () => releaseClaim(b.dataset.release));
   const rg = $('#regenpc'); if (rg) rg.onclick = () => { if (confirm('Make a new player link? The current player link and QR stop working right away. Players who already picked their name keep it once they open the new link.')) ensurePlayerCode(true); };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -1317,7 +1415,7 @@ function renderHome() {
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name you use in your browser on this device only, and you can remove them anytime.</p></div>
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device only, and you can remove them anytime.</p></div>
   ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
   bindMineList();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());

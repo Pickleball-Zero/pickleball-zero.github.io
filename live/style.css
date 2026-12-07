@@ -301,3 +301,11 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .rexact{width:7.5em;min-height:40px;padding:4px 8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
 .rerr{color:var(--bad);font-weight:700}
 .ptitle.untitled{font-style:italic;color:var(--muted)}
+/* Stay in sync: linked devices */
+.devlist { list-style: none; padding: 0; margin: .5rem 0; }
+.devlist li { display: flex; align-items: center; gap: .5rem; padding: .45rem 0; border-top: 1px solid var(--line, #ddd); }
+.devlist li:first-child { border-top: 0; }
+.linkbox { margin-top: .6rem; padding: .7rem; border: 1px dashed var(--line, #ccc); border-radius: 10px; }
+.linkbox .qr { margin: .4rem 0; }
+.syncinfo { margin-top: .5rem; }
+.syncinfo p { margin: .4rem 0 0; }

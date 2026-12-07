@@ -2,7 +2,7 @@
 (() => {
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
+const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { const w = window.PLSync && (k === 'pz-mine' || k === 'pz-leagues' || k === 'pz-polls'); let o = null; if (w) { try { o = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { } } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (w) { try { window.PLSync.noteSet(k, o, v); } catch (e) { } } } };
 const app = $('#app');
 const LOCAL = !!window.PL_LOCAL;
 const REMOTE = !!window.PL_REMOTE;
@@ -1287,7 +1287,8 @@ function forgetSession(id) {
 }
 function confirmForget(s) {
   const name = (s && s.name) || 'this session';
-  if (!confirm('Remove “' + name + '” from this device’s list? This only hides it here. The session is not deleted, and anyone with the link can still open it.')) return;
+  const where = syncOn() && window.PLSync.linked() ? 'this device’s list and your linked devices? This only hides it from those lists.' : 'this device’s list? This only hides it here.';
+  if (!confirm('Remove “' + name + '” from ' + where + ' The session is not deleted, and anyone with the link can still open it.')) return;
   forgetSession(s.id);
   renderHome();
 }
@@ -1416,8 +1417,9 @@ function renderHome() {
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device only, and you can remove them anytime.</p></div>
-  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
+  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
   bindMineList();
+  if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
@@ -1468,6 +1470,7 @@ function boot() {
   route = parseRoute();
   if (route.view === 'terms') { renderTermsPage(); return; }
   if (window.PZTerms && !window.PZTerms.ok()) { window.PZTerms.ensure(() => boot()); return; }
+  if (syncOn() && window.PLSync.isLinkRoute()) { route = { view: 'link' }; $('#sessname').textContent = ''; window.PLSync.renderJoin(); return; }
   if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
   if (pollsOn() && window.PLPollUI.matchWith(pollHelpers())) { route = { view: 'poll' }; window.PLPollUI.boot(pollHelpers()); return; }
   if (route.view === 'home') { renderHome(); return; }
@@ -1498,5 +1501,10 @@ function bootLoad() {
   });
 }
 if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
+// "Stay in sync" (multi-phone build only): organizer lists follow the organizer across linked devices.
+function syncOn() { return REMOTE && !!window.PLSync && !!(window.crypto && crypto.subtle); }
+if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn, a) => window.PLRemote.rpc(fn, a),
+  goHome: () => { S = null; stopLive(); boot(); },
+  onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
 boot();
 })();

@@ -312,6 +312,14 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .rexact{width:7.5em;min-height:40px;padding:4px 8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
 .rerr{color:var(--bad);font-weight:700}
 .ptitle.untitled{font-style:italic;color:var(--muted)}
+/* Stay in sync: linked devices */
+.devlist { list-style: none; padding: 0; margin: .5rem 0; }
+.devlist li { display: flex; align-items: center; gap: .5rem; padding: .45rem 0; border-top: 1px solid var(--line, #ddd); }
+.devlist li:first-child { border-top: 0; }
+.linkbox { margin-top: .6rem; padding: .7rem; border: 1px dashed var(--line, #ccc); border-radius: 10px; }
+.linkbox .qr { margin: .4rem 0; }
+.syncinfo { margin-top: .5rem; }
+.syncinfo p { margin: .4rem 0 0; }
 
 </style>
 </head>
@@ -2037,7 +2045,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
   const DATE = '2026-12-05';
   const KEY = 'pz-terms-v1';
   const SUMMARY = ["Pickleball Zero is a free tool for organizing games, provided as is, with no promises about scores, standings, or uptime.", "Play is at your own risk. The app only organizes games; you are responsible for your own health and safety.", "Names, skill ratings you choose to enter, and scores stay on this device, and in a hosted database if you use the multi-phone version. Only enter names of people who agree, and do not enter sensitive personal information. Anyone with a session link can see that session.", "By tapping I agree, you accept the Terms."];
-  const FULL_HTML = "<p class=\"muted\">Effective December 5, 2026</p>\n<p>These terms are between you and <b>Pickleball Zero</b>. They apply to this website and the Pickleball Zero apps, including the one-device, offline, and multi-phone versions.</p>\n<p>Questions? Open a <a href=\"https://github.com/Pickleball-Zero/pickleball-zero.github.io/issues\">GitHub issue on the project</a>.</p>\n\n<h2>A free service, provided as is</h2>\n<p>Pickleball Zero is free. It is provided \u201cas is\u201d and \u201cas available.\u201d We make no warranties, express or implied, including about the accuracy of scores, standings, or schedules, or about uptime or that the service will be error-free or uninterrupted.</p>\n\n<h2>Limitation of liability</h2>\n<p>To the fullest extent the law allows, Pickleball Zero is not liable for indirect, incidental, special, or consequential damages, for lost data, or for disputes over results or standings, whether or not we were told that such harm might happen. Your only remedy for dissatisfaction is to stop using the service.</p>\n\n<h2>Play at your own risk</h2>\n<p>Pickleball is a physical activity. You play at your own risk. This app only organizes games. It does not supervise play or provide medical or safety advice. Players are responsible for their own health, safety, and any injuries. If you have any doubt about whether you should play, consult a doctor first.</p>\n\n<h2>Your data</h2>\n<p>Player names, skill ratings you choose to enter, and scores are stored on the device you use. If you use the multi-phone version, they are also stored in a hosted database so other phones in the session can see them. Answers to a Find a time poll (your name and the hours you are usually free) are stored in that database so the poll organizer can see them. This site uses no cookies or tracking. Your session list, poll list, settings, the name you picked in each session, your poll answers, and the last name and skill ratings you used (to fill them in next time) are saved in your browser on this device only, and you can remove them anytime.</p>\n<p>Only enter names of people who agree to be included. Do not enter sensitive personal information (for example, medical details, payment data, or government ID numbers).</p>\n<p>Sessions may be deleted at any time. Anyone who has a link to a session can see that session, including names, skill ratings, games, and scores. Share organizer links only with people you trust.</p>\n\n<h2>Acceptable use</h2>\n<p>Do not abuse the service, try to disrupt it, break into it, or overload it. Do not impersonate another person or misrepresent who you are.</p>\n\n<h2>No affiliation</h2>\n<p>Pickleball Zero is not affiliated with DUPR, USA Pickleball, any city, parks department, or other government body, or any facility or club.</p>\n\n<h2>Changes to these terms</h2>\n<p>These terms may change. If they do, we may ask you to accept the new version before you keep using the app. Continued use after a change means you accept the updated terms.</p>\n\n<h2>Severability</h2>\n<p>If a court finds any part of these terms unenforceable, the rest still applies.</p>\n\n<p class=\"small muted\">This page is for your information and is not legal advice.</p>";
+  const FULL_HTML = "<p class=\"muted\">Effective December 5, 2026</p>\n<p>These terms are between you and <b>Pickleball Zero</b>. They apply to this website and the Pickleball Zero apps, including the one-device, offline, and multi-phone versions.</p>\n<p>Questions? Open a <a href=\"https://github.com/Pickleball-Zero/pickleball-zero.github.io/issues\">GitHub issue on the project</a>.</p>\n\n<h2>A free service, provided as is</h2>\n<p>Pickleball Zero is free. It is provided \u201cas is\u201d and \u201cas available.\u201d We make no warranties, express or implied, including about the accuracy of scores, standings, or schedules, or about uptime or that the service will be error-free or uninterrupted.</p>\n\n<h2>Limitation of liability</h2>\n<p>To the fullest extent the law allows, Pickleball Zero is not liable for indirect, incidental, special, or consequential damages, for lost data, or for disputes over results or standings, whether or not we were told that such harm might happen. Your only remedy for dissatisfaction is to stop using the service.</p>\n\n<h2>Play at your own risk</h2>\n<p>Pickleball is a physical activity. You play at your own risk. This app only organizes games. It does not supervise play or provide medical or safety advice. Players are responsible for their own health, safety, and any injuries. If you have any doubt about whether you should play, consult a doctor first.</p>\n\n<h2>Your data</h2>\n<p>Player names, skill ratings you choose to enter, and scores are stored on the device you use. If you use the multi-phone version, they are also stored in a hosted database so other phones in the session can see them. Answers to a Find a time poll (your name and the hours you are usually free) are stored in that database so the poll organizer can see them. If you link your devices, an encrypted copy of the sessions, leagues and polls you organize (with their organizer links) is stored in that database so your linked devices can share it; it is encrypted on your devices and only your linked devices can read it. This site uses no cookies or tracking. Your session list, poll list, settings, the name you picked in each session, your poll answers, and the last name and skill ratings you used (to fill them in next time) are saved in your browser on this device only, and you can remove them anytime.</p>\n<p>Only enter names of people who agree to be included. Do not enter sensitive personal information (for example, medical details, payment data, or government ID numbers).</p>\n<p>Sessions may be deleted at any time. Anyone who has a link to a session can see that session, including names, skill ratings, games, and scores. Share organizer links only with people you trust.</p>\n\n<h2>Acceptable use</h2>\n<p>Do not abuse the service, try to disrupt it, break into it, or overload it. Do not impersonate another person or misrepresent who you are.</p>\n\n<h2>No affiliation</h2>\n<p>Pickleball Zero is not affiliated with DUPR, USA Pickleball, any city, parks department, or other government body, or any facility or club.</p>\n\n<h2>Changes to these terms</h2>\n<p>These terms may change. If they do, we may ask you to accept the new version before you keep using the app. Continued use after a change means you accept the updated terms.</p>\n\n<h2>Severability</h2>\n<p>If a court finds any part of these terms unenforceable, the rest still applies.</p>\n\n<p class=\"small muted\">This page is for your information and is not legal advice.</p>";
 
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -2188,7 +2196,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
 (() => {
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } } };
+const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { const w = window.PLSync && (k === 'pz-mine' || k === 'pz-leagues' || k === 'pz-polls'); let o = null; if (w) { try { o = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { } } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (w) { try { window.PLSync.noteSet(k, o, v); } catch (e) { } } } };
 const app = $('#app');
 const LOCAL = !!window.PL_LOCAL;
 const REMOTE = !!window.PL_REMOTE;
@@ -3473,7 +3481,8 @@ function forgetSession(id) {
 }
 function confirmForget(s) {
   const name = (s && s.name) || 'this session';
-  if (!confirm('Remove “' + name + '” from this device’s list? This only hides it here. The session is not deleted, and anyone with the link can still open it.')) return;
+  const where = syncOn() && window.PLSync.linked() ? 'this device’s list and your linked devices? This only hides it from those lists.' : 'this device’s list? This only hides it here.';
+  if (!confirm('Remove “' + name + '” from ' + where + ' The session is not deleted, and anyone with the link can still open it.')) return;
   forgetSession(s.id);
   renderHome();
 }
@@ -3602,8 +3611,9 @@ function renderHome() {
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device only, and you can remove them anytime.</p></div>
-  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}`;
+  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
   bindMineList();
+  if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
@@ -3654,6 +3664,7 @@ function boot() {
   route = parseRoute();
   if (route.view === 'terms') { renderTermsPage(); return; }
   if (window.PZTerms && !window.PZTerms.ok()) { window.PZTerms.ensure(() => boot()); return; }
+  if (syncOn() && window.PLSync.isLinkRoute()) { route = { view: 'link' }; $('#sessname').textContent = ''; window.PLSync.renderJoin(); return; }
   if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
   if (pollsOn() && window.PLPollUI.matchWith(pollHelpers())) { route = { view: 'poll' }; window.PLPollUI.boot(pollHelpers()); return; }
   if (route.view === 'home') { renderHome(); return; }
@@ -3684,6 +3695,11 @@ function bootLoad() {
   });
 }
 if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
+// "Stay in sync" (multi-phone build only): organizer lists follow the organizer across linked devices.
+function syncOn() { return REMOTE && !!window.PLSync && !!(window.crypto && crypto.subtle); }
+if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn, a) => window.PLRemote.rpc(fn, a),
+  goHome: () => { S = null; stopLive(); boot(); },
+  onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
 boot();
 })();
 

@@ -399,3 +399,5 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .histnote{width:100%;box-sizing:border-box;margin-top:6px;font-size:16px;min-height:44px}.histnote.saved{outline:2px solid #1b7a3d}
 /* Find a time cards on the home page: title on its own full-width line, links and buttons wrap in a row below */
 .minerow.pollrow{flex-direction:column;align-items:stretch;gap:6px}.minerow.pollrow>.grow{width:100%;min-width:0}.minerow.pollrow .ptitle{overflow-wrap:anywhere}.minerow.pollrow .mineacts{width:100%}
+/* Play History online backup */
+#histbk h2{margin-top:0}.hbcode{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:.06em;overflow-wrap:anywhere;margin:6px 0;user-select:all}#hbstat.warn{color:var(--bad)}#histbk details{margin-top:10px}#histbk details .row input{min-width:0}

@@ -410,6 +410,8 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .histnote{width:100%;box-sizing:border-box;margin-top:6px;font-size:16px;min-height:44px}.histnote.saved{outline:2px solid #1b7a3d}
 /* Find a time cards on the home page: title on its own full-width line, links and buttons wrap in a row below */
 .minerow.pollrow{flex-direction:column;align-items:stretch;gap:6px}.minerow.pollrow>.grow{width:100%;min-width:0}.minerow.pollrow .ptitle{overflow-wrap:anywhere}.minerow.pollrow .mineacts{width:100%}
+/* Play History online backup */
+#histbk h2{margin-top:0}.hbcode{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:.06em;overflow-wrap:anywhere;margin:6px 0;user-select:all}#hbstat.warn{color:var(--bad)}#histbk details{margin-top:10px}#histbk details .row input{min-width:0}
 
 </style>
 </head>
@@ -2760,6 +2762,7 @@ async function claimName(pid) {
   try {
     const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: route.pcode, p_player_id: pid });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+    endClaim = false; historyBackfill(r.player);
     await pushMyRating('claim', r.token, r.name);
     toast(`You're playing as ${r.name}`);
     render(); load();
@@ -2788,13 +2791,14 @@ function renderClaim() {
         <div class="ratingbox" id="regrating" style="margin-top:10px"><b>Your skill level</b> <span class="small muted">optional · NR = not rated · saved on this phone</span>${rpHTML('claim')}</div>
         <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
       : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
-  app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">Pick your name to see your games and enter your scores. Each name can be picked on one phone only.</p>
+  app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">${S.ended ? 'This session has ended. Pick your name to see your games' + (window.PLHistory ? ' and save them to your Play History' : '') + '.' : 'Pick your name to see your games and enter your scores.'} Each name can be picked on one phone only.</p>
   ${claimMode === 'new' && open ? '' : rdet}
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
   ${reg}
   <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id)}">Just watching</a></div>
   <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
   app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
+  const jw = $('#justwatch'); if (jw && S.ended) jw.onclick = e => { e.preventDefault(); endClaim = false; render(); };
   const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
   const bk = $('#regback'); if (bk) bk.onclick = () => { claimMode = 'list'; render(); };
   app.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => { regG = b.dataset.rg; app.querySelectorAll('[data-rg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rg === regG))); });
@@ -2803,7 +2807,7 @@ function renderClaim() {
   const jb = $('#regjoin'); if (jb) jb.onclick = () => registerName($('#regname').value);
   const ri = $('#regname'); if (ri) ri.onkeydown = e => { if (e.key === 'Enter') registerName(ri.value); };
 }
-let claimMode = 'list', regG = '', regBusy = false;
+let claimMode = 'list', regG = '', regBusy = false, endClaim = false;
 async function registerName(raw) {
   if (regBusy) return;
   const name = window.PLEngine.cleanName(raw, window.PLEngine.NAME_MAX.player);
@@ -2815,6 +2819,7 @@ async function registerName(raw) {
   try {
     const r = await window.PLRemote.rpc('pl_register', { p_id: S.id, p_code: route.pcode, p_name: name, p_g: regG || null });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+    endClaim = false; historyBackfill(r.player);
     await pushMyRating('claim', r.token, r.name);
     claimMode = 'list'; regG = '';
     toast(`You're in as ${r.name}`);
@@ -3440,7 +3445,7 @@ function render() {
   if (app.contains(document.activeElement) && document.activeElement.matches('input:not([data-keep]),select') && route.view === 'admin' && tab === 'players') { pendingRender = true; return; }
   const snap = snapshotInputs();
   const x = window.scrollX, y = window.scrollY, pin = pinScroll;
-  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && !S.ended) renderClaim(); else renderPlayer();
+  if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && (!S.ended || endClaim)) renderClaim(); else renderPlayer();
   if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
     app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
   }
@@ -3516,6 +3521,7 @@ function myGamesHTML(myId, c, u) {
 // Organizer view: the organizer can also be a player and pick their name here, with the same one-phone-per-name
 // claim as the player page (pl_claim / pl_whoami / pl_release_own_claim). The organizer's device works out the player code
 // from its organizer key (ensurePlayerCode), so no new server call is needed. Organizer powers are unchanged.
+function historyBackfill(pid) { if (REMOTE && window.PLHistory && S && pid) try { window.PLHistory.record(S, pid); } catch (e) { } }
 function orgMe() { return REMOTE && route && route.view === 'admin' && S ? me() : ''; }
 function orgMeHTML() {
   if (!REMOTE || !route || route.view !== 'admin' || !S) return '';
@@ -3539,7 +3545,7 @@ async function orgClaim(pid) {
   const code = await orgCode(); if (!code) { toast('The player link is not ready yet. Try again in a moment.', 4000); return; }
   try {
     const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: code, p_player_id: pid });
-    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player);
+    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); historyBackfill(r.player);
     const modal = $('#modal'); modal.hidden = true; modal.innerHTML = '';
     toast(`You're playing as ${r.name}`); render(); load();
   } catch (e) { toast(e.status === 409 ? 'Just taken on another phone, pick another.' : ((e && e.message) || 'Could not pick that name.'), 4500); openOrgPick(); load(); }
@@ -3555,8 +3561,10 @@ function renderPlayer() {
   if (S.ended) {
     const myId = me();
     const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
+    const pickEnd = REMOTE && !myId ? `<div class="card noprint endclaim" id="endclaim"><div class="row"><span class="grow"><b>Played in this session?</b><br><span class="small muted">Pick your name to see your games${window.PLHistory ? ' and save them to your Play History on this phone' : ''}.</span></span><button type="button" class="btn sec sm" id="endpick">🙋 Pick my name</button></div></div>` : '';
     app.innerHTML = `
     ${meCard(ps, myId)}
+    ${pickEnd}
     ${endedBanner()}
     ${podiumHTML()}
     <h2>Final standings</h2><div class="card">${standingsTable()}${copyResBtn()}</div>
@@ -3564,6 +3572,7 @@ function renderPlayer() {
     const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
     const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
+    const ep = $('#endpick'); if (ep) ep.onclick = () => { endClaim = true; render(); window.scrollTo(0, 0); };
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
     return;
   }
@@ -3830,7 +3839,7 @@ function endedBanner(opts) {
 function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
-    return (orgMe() && P(orgMe()).name !== '?' ? orgMeStatusHTML(orgMe()) : '') + endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
+    return (orgMe() && P(orgMe()).name !== '?' ? orgMeStatusHTML(orgMe()) : orgMeHTML()) + endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
       + (done.length ? `<h2>Rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, true, 'Sat out')).join('')}` : '');
   }
   const c = cur(), u = upc();
@@ -4591,7 +4600,7 @@ if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn,
   goHome: () => { S = null; stopLive(); boot(); },
   onLinkPage: () => { route = { view: 'link' }; $('#sessname').textContent = ''; },
   onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
-if (REMOTE && window.PLHistory) window.PLHistory.init({ app, $, esc, LS, toast });
+if (REMOTE && window.PLHistory) window.PLHistory.init({ app, $, esc, LS, toast, qrImg, rpc: (fn, a) => window.PLRemote.rpc(fn, a) });
 boot();
 })();
 

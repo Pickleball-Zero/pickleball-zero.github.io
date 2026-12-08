@@ -398,8 +398,7 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .qpill{margin-left:4px}
 
 /* Toasts on pages without the phone bar sit inside the page header (left of the Live dot and theme button) */
-.toast.hdr{top:calc(env(safe-area-inset-top) + 5px);bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 150px));font-size:14px;padding:9px 12px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}
-@media (max-width:700px){.toast.hdr{left:10px;transform:none;max-width:calc(100% - 140px)}}
+.toast.hdr{top:calc(var(--hdrh, 56px) + env(safe-area-inset-top));bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 24px));font-size:13px;line-height:1.2;padding:3px 10px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}
 
 </style>
 </head>
@@ -2683,7 +2682,7 @@ function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
 // A toast shown while a dialog is open sits at the top; once the dialog closes it drops back to its usual place (docked in the phone bar).
-const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (!t) return; const dlg = !!(md && !md.hidden), bar = document.body.classList.contains('hasbar') && innerWidth <= 700; t.classList.toggle('top', dlg || (bar && (t.textContent || '').length > 48)); t.classList.toggle('hdr', !dlg && !bar); };
+const toastSpot = () => { const t = $('#toast'), md = $('#modal'); if (!t) return; const hd = document.querySelector('header.top'); if (hd) document.documentElement.style.setProperty('--hdrh', hd.offsetHeight + 'px'); const dlg = !!(md && !md.hidden), bar = document.body.classList.contains('hasbar') && innerWidth <= 700; t.classList.toggle('top', dlg || (bar && (t.textContent || '').length > 48)); t.classList.toggle('hdr', !dlg && !bar); };
 setTimeout(() => { const md = $('#modal'); if (md && window.MutationObserver) new MutationObserver(toastSpot).observe(md, { attributes: true, attributeFilter: ['hidden'] }); }, 0);
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; toastSpot(); t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), ms); }
 
@@ -2921,7 +2920,7 @@ function setState(j) {
   if (S && S.id === j.id && j.version < S.version) return;
   if (S && S.id === j.id && !j.claimed && S.claimed) { j.claimed = S.claimed; j.pcGen = S.pcGen; j.pcSet = S.pcSet; }
   S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : ''); $('#sessname').title = S.name;
-  if (REMOTE && route.view === 'player' && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
+  if (REMOTE && (route.view === 'player' || route.view === 'admin') && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   pinScroll = true; render(); pinScroll = false;
   if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
 }
@@ -3009,7 +3008,7 @@ async function flushOutbox() {
       if (sameScore(it.a, m)) { upd(it.qid, () => null); continue; }
       if ((m.at || null) !== (it.a.baseAt || null)) { upd(it.qid, y => Object.assign(y, { state: 'conflict', theirs: scoreText(m), theirsBy: m.by || '', theirsAt: m.at || null, theirsFinal: m.status === 'final' })); continue; }
       const a = Object.assign({}, it.a);
-      if (a.type === 'score') { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
+      if (a.type === 'score') { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null) || (route.view === 'admin' && PCODE && PCODE.id === route.id ? PCODE.code : null); a.token = LS.get('pz-ptok-' + route.id, null); }
       try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); setState(j); upd(it.qid, () => null); sent++; }
       catch (e) {
         if (e.status === 0) { netDown(); break; }
@@ -3054,7 +3053,7 @@ async function cacheShell() {
 }
 async function act(a, quiet) {
   if (a && a.type === 'score' && !a.me && route && route.id) { const who = me(); if (who) a.me = who; }
-  if (REMOTE && a && a.type === 'score' && route && route.id) { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null); a.token = LS.get('pz-ptok-' + route.id, null); }
+  if (REMOTE && a && a.type === 'score' && route && route.id) { a.code = route.pcode || LS.get('pz-pcode-' + route.id, null) || (route.view === 'admin' && PCODE && PCODE.id === route.id ? PCODE.code : null); a.token = LS.get('pz-ptok-' + route.id, null); }
   try { const j = await api('/api/s/' + route.id + '/action', { method: 'POST', body: JSON.stringify(a) }); netUp(); setState(j); if (!quiet) toast('Saved'); return j; }
   catch (e) {
     if (e.status === 0 && REMOTE) netDown();
@@ -3489,6 +3488,56 @@ function youreUpHTML(myId, c) {
   return `<div class="upbanner noprint" id="youreup" role="alert"><div class="grow"><div class="upt">🔔 You’re up · ${esc(roundLabel(c))}</div><div class="upc">Court ${esc(m.court)}</div><div>${who}</div></div><button type="button" class="btn" data-updismiss="${esc(c.id)}">Got it</button></div>`;
 }
 const upFresh = new Set(); // rounds whose banner this page load has shown (a reload doesn't bring a seen banner back)
+// The Now / Up next card for one player (player page, and the organizer board once the organizer picked their name).
+function myGamesHTML(myId, c, u) {
+  let mine = '';
+  if (myId && P(myId).name !== '?') {
+    const mc = matchOf(c, myId), mu = matchOf(u, myId);
+    const desc = (r, m) => { if (!r) return '<span>Not scheduled yet</span>'; if (r === u && nextPending(u)) return '<span>Set from this round’s results</span>'; if (!m) return r.sitting.includes(myId) ? '<span class="big">🪑 Sitting out (sub)</span>' : (P(myId).leaveAfter ? '<span>You’re leaving after this round</span>' : '<span>Not in this round (checked out?)</span>');
+      const mySide = m.t1.includes(myId) ? m.t1 : m.t2, opp = m.t1.includes(myId) ? m.t2 : m.t1;
+      if (m.kind === 'cutthroat') return `<span class="big">Court ${esc(m.court)}</span><br>Cut-throat with ${m.t1.filter(x => x !== myId).map(nm).join(' &amp; ')}`;
+      return `<span class="big">Court ${esc(m.court)}</span><br>${mySide.length > 1 ? 'Partner: <b>' + mySide.filter(x => x !== myId).map(nm).join('') + '</b><br>' : ''}vs <b>${sideText(opp)}</b>${m.status === 'final' ? `<br>Final: ${m.t1.includes(myId) ? m.s1 + '–' + m.s2 : m.s2 + '–' + m.s1}` : ''}`; };
+    mine = `<div class="mycard"><div class="row"><div class="grow"><div class="small">NOW ${c ? '· ' + esc(roundLabel(c)) : ''}</div>${desc(c, mc)}</div>${mc && S.settings.allowPlayerScores ? `<button class="btn editbtn" data-score="${mc.id}">${mc.status === 'final' ? '✏️ Edit score' : 'Enter score'}</button>` : ''}</div><hr style="border-color:rgba(255,255,255,.4)"><div class="small">UP NEXT</div>${desc(u, mu)}</div>`;
+  }
+  return mine;
+}
+// Organizer view: the organizer can also be a player and pick their name here, with the same one-phone-per-name
+// claim as the player page (pl_claim / pl_whoami / pl_release_own_claim). The organizer's device works out the player code
+// from its organizer key (ensurePlayerCode), so no new server call is needed. Organizer powers are unchanged.
+function orgMe() { return REMOTE && route && route.view === 'admin' && S ? me() : ''; }
+function orgMeHTML() {
+  if (!REMOTE || !route || route.view !== 'admin' || !S) return '';
+  return `<div class="row noprint orgme" id="orgme"><button type="button" class="btn sec sm" id="orgpick">🙋 I’m playing as… <span class="small muted">(pick my name)</span></button></div>`;
+}
+function orgMeStatusHTML(myId) {
+  return `<div class="card playingas noprint" id="orgplaying"><div class="row"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="orgswitch">Not you? Switch</button></div></div>`;
+}
+async function openOrgPick() {
+  try { await load(); } catch (e) { } // a fresh list of taken names
+  const modal = $('#modal'); modal.hidden = false;
+  const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name)), taken = new Set(S.claimed || []);
+  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="I’m playing as"><h2 style="margin-top:0">I’m playing as…</h2><p class="small muted">Pick your name. Each name can be picked on one phone only. You stay the organizer.</p><div class="claimlist">${ps.map(p => taken.has(p.id) ? `<button type="button" class="claimbtn taken" data-orgclaim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span> <span class="pill">Taken</span></button>` : `<button type="button" class="claimbtn" data-orgclaim="${p.id}"><span class="cn">${esc(p.name)}</span></button>`).join('') || '<p class="muted">No players yet.</p>'}</div><div class="row" style="margin-top:12px"><button type="button" class="btn sec" id="orgpickclose">Cancel</button></div></div>`;
+  $('#orgpickclose').onclick = () => { modal.hidden = true; modal.innerHTML = ''; };
+  modal.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => orgClaim(b.dataset.orgclaim));
+}
+async function orgCode() { if (!playerCodeHere()) { await ensurePlayerCode(); } return playerCodeHere(); }
+async function orgClaim(pid) {
+  const name = P(pid).name;
+  if (!confirm(`You're playing as ${name}. This locks your name to this phone.`)) return;
+  const code = await orgCode(); if (!code) { toast('The player link is not ready yet. Try again in a moment.', 4000); return; }
+  try {
+    const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: code, p_player_id: pid });
+    LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player);
+    const modal = $('#modal'); modal.hidden = true; modal.innerHTML = '';
+    toast(`You're playing as ${r.name}`); render(); load();
+  } catch (e) { toast(e.status === 409 ? 'Just taken on another phone, pick another.' : ((e && e.message) || 'Could not pick that name.'), 4500); openOrgPick(); load(); }
+}
+async function orgRelease(ask) {
+  if (ask && !confirm(`Not ${P(orgMe()).name}? This frees that name so it can be picked again.`)) return;
+  const tok = LS.get('pz-ptok-' + route.id, null), code = await orgCode();
+  try { await window.PLRemote.rpc('pl_release_own_claim', { p_id: route.id, p_code: code, p_token: tok }); } catch (e) { }
+  dropClaim(); render(); await load();
+}
 function renderPlayer() {
   document.body.classList.remove('watch');
   if (S.ended) {
@@ -3508,16 +3557,8 @@ function renderPlayer() {
   }
   const c = cur(), u = upc(), myId = me();
   const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
-  let mine = '';
-  if (myId && P(myId).name !== '?') {
-    const mc = matchOf(c, myId), mu = matchOf(u, myId);
-    const desc = (r, m) => { if (!r) return '<span>Not scheduled yet</span>'; if (r === u && nextPending(u)) return '<span>Set from this round’s results</span>'; if (!m) return r.sitting.includes(myId) ? '<span class="big">🪑 Sitting out (sub)</span>' : (P(myId).leaveAfter ? '<span>You’re leaving after this round</span>' : '<span>Not in this round (checked out?)</span>');
-      const mySide = m.t1.includes(myId) ? m.t1 : m.t2, opp = m.t1.includes(myId) ? m.t2 : m.t1;
-      if (m.kind === 'cutthroat') return `<span class="big">Court ${esc(m.court)}</span><br>Cut-throat with ${m.t1.filter(x => x !== myId).map(nm).join(' &amp; ')}`;
-      return `<span class="big">Court ${esc(m.court)}</span><br>${mySide.length > 1 ? 'Partner: <b>' + mySide.filter(x => x !== myId).map(nm).join('') + '</b><br>' : ''}vs <b>${sideText(opp)}</b>${m.status === 'final' ? `<br>Final: ${m.t1.includes(myId) ? m.s1 + '–' + m.s2 : m.s2 + '–' + m.s1}` : ''}`; };
-    mine = `<div class="mycard"><div class="row"><div class="grow"><div class="small">NOW ${c ? '· ' + esc(roundLabel(c)) : ''}</div>${desc(c, mc)}</div>${mc && S.settings.allowPlayerScores ? `<button class="btn editbtn" data-score="${mc.id}">${mc.status === 'final' ? '✏️ Edit score' : 'Enter score'}</button>` : ''}</div><hr style="border-color:rgba(255,255,255,.4)"><div class="small">UP NEXT</div>${desc(u, mu)}</div>`;
-    if (!P(myId).active && !selfOn()) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
-  }
+  let mine = myGamesHTML(myId, c, u);
+  if (myId && P(myId).name !== '?' && !P(myId).active && !selfOn()) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
   app.innerHTML = `
   ${youreUpHTML(myId, c)}
   ${meCard(ps, myId)}
@@ -3724,6 +3765,8 @@ function openSeries(mid) {
   draw();
 }
 document.addEventListener('click', e => {
+  if (e.target.closest('#orgpick')) { openOrgPick(); return; }
+  if (e.target.closest('#orgswitch')) { orgRelease(true); return; }
   { const b = e.target.closest('[data-outretry]'); if (b) { flushOutbox(); return; } }
   { const b = e.target.closest('[data-outtheirs]'); if (b) { saveOutbox(outbox().filter(y => y.qid !== b.dataset.outtheirs)); render(); return; } }
   { const b = e.target.closest('[data-outmine]'); if (b) { saveOutbox(outbox().map(y => y.qid === b.dataset.outmine ? Object.assign(y, { state: null, a: Object.assign(y.a, { baseAt: y.theirsAt }) }) : y)); flushOutbox(); return; } }
@@ -3775,11 +3818,14 @@ function endedBanner(opts) {
 function adminBoard() {
   if (S.ended) {
     const done = S.rounds.filter(r => r.status === 'done' || r.matches.some(m => m.status === 'final')).slice().reverse();
-    return endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
+    return (orgMe() && P(orgMe()).name !== '?' ? orgMeStatusHTML(orgMe()) : '') + endedBanner({ reopen: true }) + podiumHTML() + `<h2>Final standings</h2><div class="card">${rankByPicker()}${standingsTable()}${copyResBtn()}</div>`
       + (done.length ? `<h2>Rounds</h2>${done.map(r => roundDetailsHTML(r, { scorable: true, admin: true }, true, 'Sat out')).join('')}` : '');
   }
   const c = cur(), u = upc();
   let h = '';
+  const oMe = orgMe(), oMeOk = oMe && P(oMe).name !== '?';
+  if (oMeOk) h += youreUpHTML(oMe, c) + orgMeStatusHTML(oMe) + myGamesHTML(oMe, c, u);
+  else h += orgMeHTML();
   const hasResults = S.rounds.some(r => r.matches.some(m => m.status === 'final'));
   if (hasResults && !c) h += endSessionCard();
   if (S.demo) h += `<div class="warnbox">This is a <b>demo session</b> with made-up names. Delete it on the Data tab when you're done exploring.</div>`;
@@ -3796,7 +3842,7 @@ function adminBoard() {
       const bits = [leaving.length ? nmL(leaving) + (leaving.length > 1 ? ' are' : ' is') + ' leaving after this round' : '', gone.length ? nmL(gone) + ' left early' : ''].filter(Boolean);
       if (bits.length) h += `<div class="warnbox" id="leavenote">📱 ${bits.join('. ')} (from their phone). Results stay. To bring someone back, check them in on the Players tab.</div>`; }
     if (outIn.length) h += `<div class="warnbox">${outIn.map(nm).join(', ')} ${outIn.length > 1 ? 'are' : 'is'} checked out but still on a court. Use <b>Sub / swap</b> below to bring in a sitter.</div>`;
-    h += `<div class="courts">${c.matches.map(m => courtCard(c, m, { scorable: true, admin: true, pickLen: true })).join('')}</div>${sittingBox(c)}`;
+    h += `<div class="courts">${c.matches.map(m => courtCard(c, m, { scorable: true, admin: true, pickLen: true, me: oMeOk ? oMe : null })).join('')}</div>${sittingBox(c)}`;
     h += swapUI(c);
     h += `<div class="card row">${left ? `<span class="grow">${left} game${left > 1 ? 's' : ''} still playing</span><button class="btn sec" data-act="advanceForce">Advance anyway</button>` : `<span class="grow"><b>All scores in.</b></span><button class="btn" data-act="advance">Next round ▶</button>`}<button class="btn sec sm" data-act="startTimer">Restart timer</button></div>`;
   } else if (S.rounds.some(r => r.status === 'done') && !c) {

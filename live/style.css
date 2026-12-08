@@ -387,5 +387,4 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .qpill{margin-left:4px}
 
 /* Toasts on pages without the phone bar sit inside the page header (left of the Live dot and theme button) */
-.toast.hdr{top:calc(env(safe-area-inset-top) + 5px);bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 150px));font-size:14px;padding:9px 12px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}
-@media (max-width:700px){.toast.hdr{left:10px;transform:none;max-width:calc(100% - 140px)}}
+.toast.hdr{top:calc(var(--hdrh, 56px) + env(safe-area-inset-top));bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 24px));font-size:13px;line-height:1.2;padding:3px 10px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}

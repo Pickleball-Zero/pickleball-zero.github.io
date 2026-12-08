@@ -31,7 +31,9 @@ Pick a format on the board before round 1 (or in Settings). You can switch mid-s
 
 **Weak signal** (live version): a single-game score entered with no connection is kept on the phone and sent by itself when the signal returns ("1 score waiting to send", plus a note on the court card). It is sent with the same checks as any save (the organizer link, or the player link and the phone's claim token, read again at send time; the waiting score itself holds no keys). If someone entered a different score meanwhile, nothing is overwritten: the page shows both with **Use mine** and **Keep theirs**. The page keeps the last session it loaded and its app files (live/sw.js: one cache per app version, older ones removed, only this site's own files, network first so updates still arrive), so it opens with no signal and reconnects by itself. Limit: best-of series games are not queued; with no signal they show the usual connection error.
 
-Messages (toasts) appear inside the page header on pages without the phone bar, inside the bar when it is there, and at the top of a dialog when one is open, so they don't cover cards or buttons.
+Messages (toasts) appear just under the page header on pages without the phone bar (so they never cover the logo or the session name), inside the bar when it is there, and at the top of a dialog when one is open, so they don't cover cards or buttons.
+
+**I'm playing as… (organizer)** (live version): if the organizer also plays, the organizer board has a small "🙋 I'm playing as… (pick my name)" button. It uses the same one-phone-per-name claim as the player page (names already picked on another phone show as Taken and are refused). Once picked, the board shows "Playing as X" with "Not you? Switch" (which frees the name), the organizer's Now / Up next card at the top, their court highlighted, and the you're-up banner. Organizer powers are unchanged.
 
 **You're up**: when a round puts a player on a court, their open player page shows a banner with the court, partner and opponents, and the phone vibrates where it can. Once per round on each phone; it works only while the page is open (no notifications, no accounts).
 

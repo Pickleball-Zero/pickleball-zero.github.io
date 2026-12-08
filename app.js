@@ -280,6 +280,7 @@ function setState(j) {
   S = j; document.title = S.name + ' · Pickleball Zero'; $('#sessname').textContent = S.name + (S.demo ? ' (demo)' : ''); $('#sessname').title = S.name;
   if (REMOTE && (route.view === 'player' || route.view === 'admin') && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   pinScroll = true; render(); pinScroll = false;
+  if (REMOTE && window.PLHistory && (route.view === 'player' || route.view === 'admin')) { const who = me(); if (who) try { window.PLHistory.record(S, who); } catch (e) { } }
   if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
 }
 // Self-registered players: the organizer's open device folds them into the upcoming round (same as adding them by hand).
@@ -1845,7 +1846,7 @@ function renderHome() {
   ${REMOTE ? `<div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>` : ''}
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices, an encrypted copy of what you organize that only your linked devices can read), and you can remove them anytime.</p></div>
-  ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
+  ${homeListHTML()}${REMOTE && window.PLHistory ? window.PLHistory.homeHTML() : ''}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
   bindMineList();
   if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
@@ -1902,6 +1903,7 @@ function boot() {
   if (syncOn() && window.PLSync.isLinkRoute()) { route = { view: 'link' }; $('#sessname').textContent = ''; window.PLSync.renderJoin(); return; }
   if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
   if (pollsOn() && window.PLPollUI.matchWith(pollHelpers())) { route = { view: 'poll' }; window.PLPollUI.boot(pollHelpers()); return; }
+  if (REMOTE && window.PLHistory && window.PLHistory.isRoute()) { route = { view: 'history' }; $('#sessname').textContent = ''; document.title = 'Play History · Pickleball Zero'; window.PLHistory.render(); return; }
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Spectator view</a></p></div>`; return; }
@@ -1936,5 +1938,6 @@ if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn,
   goHome: () => { S = null; stopLive(); boot(); },
   onLinkPage: () => { route = { view: 'link' }; $('#sessname').textContent = ''; },
   onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
+if (REMOTE && window.PLHistory) window.PLHistory.init({ app, $, esc, LS, toast });
 boot();
 })();

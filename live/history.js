@@ -542,9 +542,11 @@
 
   // ---------- pages
   const fmtDay = s => { if (!s) return ''; const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
-  const isRoute = () => /^#\/history(\/(add|names|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
+  const isRoute = () => /^#\/history(\/(add|names|restore|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
   function homeHTML() {
-    const d = load(), list = live(d); if (!list.length) return '';
+    const d = load(), list = live(d);
+    if (!list.length) return '<div class="card histhome" id="histhome"><div class="row"><span class="grow"><b>\u{1F4D2} Play History</b><br><span class="small muted" id="histempty">No games on this device yet.</span></span></div>' +
+      '<div class="row hhacts"><a class="btn sm" href="#/history/restore" id="histrestore">Restore from backup code</a><a class="btn sec sm" href="#/history/add" id="histadd2">Add a game</a></div></div>';
     const st = stats(list);
     return '<div class="card histhome" id="histhome"><div class="row"><span class="grow"><b>\u{1F4D2} Play History</b><br><span class="small muted">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup' : '') + ' \u00b7 ' + st.w + '\u2013' + st.l + (showReminder(d) ? ' \u00b7 time for a backup' : '') + '</span></span><a class="btn sec sm" href="#/history" id="histopen">Open</a></div></div>';
   }
@@ -555,7 +557,7 @@
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
     if (m) return renderOne(m[1]);
-    const d = load(), list = sorted(d), st = stats(list);
+    const d = load(), list = sorted(d), st = stats(list), wantRestore = location.hash === '#/history/restore';
     const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file and keep it somewhere safe.</p><div class="row"><button class="btn sm" id="histexp2" type="button">Export now</button><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
     const rows = list.map(rowHTML).join('');
@@ -568,6 +570,7 @@
     H.$('#histexp').onclick = exportFile; const e2 = H.$('#histexp2'); if (e2) e2.onclick = exportFile;
     const later = H.$('#histlater'); if (later) later.onclick = () => { const x = load(); x.remindBase = pendingBackup(x); save(x); render(); };
     const fi = H.$('#histfile'); fi.onchange = () => { if (fi.files && fi.files[0]) importFile(fi.files[0]).finally(() => { fi.value = ''; }); };
+    if (wantRestore) { const dt = H.$('#hbrestore'), inp = H.$('#hbcode'); if (dt) { dt.open = true; dt.scrollIntoView({ block: 'center' }); if (inp) inp.focus({ preventScroll: true }); } }
     bindBk(); const c = cfg(); if (c && !c.gone && !bkBusy && Date.now() - (c.at || 0) > 30000) bkSchedule(300);
   }
   function noteBox(id, label, note, ph) {

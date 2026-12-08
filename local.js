@@ -52,6 +52,8 @@ window.PL_LOCAL = true;
     nav.innerHTML = '<a class="btn sec sm" href="#/admin">Organizer</a> <a class="btn sec sm" href="#/player">Player view</a> <a class="btn sec sm" href="#/tv">TV</a> <a class="btn sec sm" href="#/print">Print</a> <span class="pill" style="align-self:center">Offline · this device only</span>';
     if (location.protocol !== 'file:') {
       const a = document.createElement('a'); a.className = 'btn sec sm'; a.href = 'live/'; a.textContent = 'Multi-phone version';
+      const h = document.createElement('a'); h.className = 'btn sec sm'; h.id = 'histrootgo'; h.href = 'live/#/history'; h.textContent = '📒 Play History';
+      nav.appendChild(document.createTextNode(' ')); nav.appendChild(h);
       nav.appendChild(document.createTextNode(' ')); nav.appendChild(a);
     }
     document.querySelector('main').before(nav);

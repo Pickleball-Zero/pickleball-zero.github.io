@@ -397,3 +397,5 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .histgame{padding:10px 0;border-bottom:1px solid var(--line,#ddd)}.histgame:last-child{border-bottom:0}.histgame.gone{opacity:.7}
 .histscore{font-weight:800;white-space:nowrap}.pill.win{background:#1b7a3d;color:#fff}.pill.loss{background:#9a2b2b;color:#fff}
 .histnote{width:100%;box-sizing:border-box;margin-top:6px;font-size:16px;min-height:44px}.histnote.saved{outline:2px solid #1b7a3d}
+/* Find a time cards on the home page: title on its own full-width line, links and buttons wrap in a row below */
+.minerow.pollrow{flex-direction:column;align-items:stretch;gap:6px}.minerow.pollrow>.grow{width:100%;min-width:0}.minerow.pollrow .ptitle{overflow-wrap:anywhere}.minerow.pollrow .mineacts{width:100%}

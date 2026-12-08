@@ -96,7 +96,8 @@ function nextDateFor(day, startHour) {
 // ---------- home list
 function homeRow(x, state) {
   const org = x.role === 'organizer' && x.key;
-  const sub = state === 'gone' ? `<span class="small minerow-gone">No longer available</span>` : `<span class="small muted">${org ? 'You organize this poll' : 'You answered this poll'}</span>`;
+  const cnt = typeof x.responses === 'number' ? ` · <span class="presp">${x.responses} ${x.responses === 1 ? 'response' : 'responses'}</span>` : '';
+  const sub = state === 'gone' ? `<span class="small minerow-gone">No longer available</span>` : `<span class="small muted">${org ? 'You organize this poll' : 'You answered this poll'}${cnt}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-pforget="${h.esc(x.id)}" aria-label="Remove ${h.esc(titleOf(x.name))} from this device">×</button>`;
   const links = state === 'gone' ? `<button type="button" class="btn sm sec" data-pforget="${h.esc(x.id)}">Remove</button>`
     : (org ? `<a class="btn sm" href="${pl(x.id, x.key)}">Open poll</a><a class="btn sec sm" href="${pl(x.id)}">My hours</a>${rm}` : `<a class="btn sm" href="${pl(x.id)}">My hours</a>${rm}`);
@@ -162,6 +163,11 @@ async function refreshHome() {
     if (r.name) it.name = r.name;
     (r.sessions || []).forEach(s => sess.push(Object.assign({ poll: r.id, pollName: titleOf(r.name) }, s)));
   }
+  // response counts (numbers only, migration 022); a failure just leaves the last known count
+  try {
+    const ok = rows.filter(r => r.status === 'ok').map(r => r.id);
+    if (ok.length) { const c = await rpc('pl_poll_counts', { p_ids: ok }); for (const r of (c && c.rows) || []) { const it = l.find(x => x.id === r.id); if (it && typeof r.responses === 'number') it.responses = r.responses; } }
+  } catch (e) { }
   h.LS.set('pz-polls', l);
   h.LS.set('pz-pollsess', sess);
   const card = h.$('#pollcard'); if (card) { card.outerHTML = homeHTML(); bindHomeNoRefresh(); }

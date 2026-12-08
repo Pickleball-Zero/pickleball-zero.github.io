@@ -87,12 +87,14 @@
   }
   function mergeAll(d, incoming) {
     let added = 0, merged = 0;
+    const nameCh = mergeNames(d, incoming && incoming.names);
     for (const [id, s] of Object.entries((incoming && incoming.sessions) || {})) {
       if (!/^[a-f0-9]{16,32}$/.test(id) || !s || typeof s !== 'object') continue;
       let inc = s; if (s.pickup && !s.del) { inc = cleanPickup(Object.assign({}, s, { id })); if (!inc) continue; }
       const had = !!d.sessions[id]; const m = mergeSession(d.sessions[id], inc);
       if (JSON.stringify(m) !== JSON.stringify(d.sessions[id])) { d.sessions[id] = m; had ? merged++ : added++; }
     }
+    if (applyAliases(d) || nameCh) merged++;
     return { added, merged };
   }
 
@@ -334,10 +336,12 @@
   }
   function allNameChoices(d) {
     const mine = myNames(d), m = new Map();
-    const add = (n, w) => { n = cn(n); const k = n.toLowerCase(); if (!n || n === '?' || mine.has(k)) return; const e = m.get(k) || { name: n, n: 0, c: new Map() }; e.n += w; e.c.set(n, (e.c.get(n) || 0) + w); m.set(k, e); };
+    const add = (n, w) => { n = cn(resolveAlias(d, n)); const k = n.toLowerCase(); if (!n || n === '?' || mine.has(k)) return; const e = m.get(k) || { name: n, n: 0, c: new Map() }; e.n += w; e.c.set(n, (e.c.get(n) || 0) + w); m.set(k, e); };
     live(d).forEach(s => Object.values(s.games || {}).forEach(g => { if (g.gone) return; (g.partner || []).concat(g.opp || []).forEach(n => add(n, 1)); }));
     savedSessionPlayers().forEach(list => new Set(list.map(x => cn(x).toLowerCase())).forEach(k => { const n = list.find(x => cn(x).toLowerCase() === k); add(n, 1); }));
-    return [...m.values()].map(e => ({ name: [...e.c.entries()].sort((a, b) => b[1] - a[1])[0][0], n: e.n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const rest = [...m.values()].map(e => ({ name: [...e.c.entries()].sort((a, b) => b[1] - a[1])[0][0], n: e.n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+    const sv = savedList(d).filter(n => !mine.has(n.toLowerCase())).map(n => ({ name: n, n: (m.get(n.toLowerCase()) || { n: 0 }).n, saved: true })), sk = new Set(sv.map(x => x.name.toLowerCase()));
+    return sv.concat(rest.filter(x => !sk.has(x.name.toLowerCase())));
   }
   const NAME_IDS = ['pfp', 'pfo1', 'pfo2'];
   function bindPickers(d) {
@@ -349,7 +353,7 @@
       const box = open.box, q = cn(inp.value).toLowerCase(), tk = taken(inp);
       const list = all.filter(c => !tk.has(c.name.toLowerCase()) && (!q || c.name.toLowerCase().includes(q)));
       const typed = cn(inp.value), exact = all.some(c => c.name.toLowerCase() === typed.toLowerCase());
-      let h = list.map((c, i) => '<div class="pkopt" role="option" id="' + inp.id + '-o' + i + '" data-name="' + H.esc(c.name) + '" aria-selected="false"><span>' + H.esc(c.name) + '</span></div>').join('');
+      let h = list.map((c, i) => '<div class="pkopt" role="option" id="' + inp.id + '-o' + i + '" data-name="' + H.esc(c.name) + '" aria-selected="false"><span>' + H.esc(c.name) + '</span>' + (c.saved ? ' <span class="pksv small muted">\u2605 Saved</span>' : '') + '</div>').join('');
       if (typed && !exact && !tk.has(typed.toLowerCase())) h += '<div class="pkopt pkuse" role="option" id="' + inp.id + '-use" data-name="' + H.esc(typed) + '" aria-selected="false"><span>Use \u201C' + H.esc(typed) + '\u201D</span> <span class="small muted">new name</span></div>';
       if (!h) h = '<div class="pkempty small muted">' + (all.length ? 'No matching names.' : 'No names saved on this device yet. Type a name to use it.') + '</div>';
       box.innerHTML = h; open.items = [...box.querySelectorAll('.pkopt')]; open.act = -1;
@@ -382,9 +386,163 @@
     document.addEventListener('pointerdown', e => { if (open && !open.box.contains(e.target) && e.target !== open.inp) close(); }, true);
   }
 
+  // ---------- names: renames/merges and saved players (all local; they travel inside the history file like sessions do).
+  // d.names = { alias: { <lowercase old name>: { to, at } }, saved: { <lowercase name>: { name, at, del? } } }. Entries merge per key,
+  // newest "at" wins; removals stay as tombstones (to: null / del: 1). An alias is applied after every merge to each session last edited
+  // before it (updated < at), so an old file or old backup cannot bring an old name back; touched sessions also get updated = at.
+  const NM = d => { const n = (d.names && typeof d.names === 'object') ? d.names : (d.names = {}); if (!n.alias || typeof n.alias !== 'object') n.alias = {}; if (!n.saved || typeof n.saved !== 'object') n.saved = {}; return n; };
+  const namesEmpty = d => !d.names || (!Object.keys(d.names.alias || {}).length && !Object.keys(d.names.saved || {}).length);
+  const namesOut = d => (namesEmpty(d) ? {} : { names: d.names });
+  const nextAt = d => { const n = NM(d); let m = 0; Object.values(n.alias).concat(Object.values(n.saved)).forEach(e => { if (e && e.at > m) m = e.at; }); return Math.max(Date.now(), m + 1); };
+  function resolveAlias(d, name, before) {
+    const al = NM(d).alias; let cur = String(name), seen = {};
+    for (let i = 0; i < 8; i++) {
+      const k = cur.toLowerCase(), e = al[k];
+      if (!e || !e.to || e.to === cur || seen[k]) break;
+      if (before != null && !(before < e.at)) break;
+      seen[k] = 1; cur = e.to;
+    }
+    return cur;
+  }
+  function applyAliases(d) {
+    if (!Object.keys(NM(d).alias).length) return 0; let n = 0;
+    live(d).forEach(s => {
+      const t = s.updated || s.added || 0; let ch = false;
+      Object.values(s.games || {}).forEach(g => ['partner', 'opp'].forEach(f => { if (!Array.isArray(g[f])) return; g[f] = g[f].map(x => { const y = resolveAlias(d, x, t); if (y !== x) ch = true; return y; }); }));
+      if (ch) n++;
+    });
+    return n;
+  }
+  function mergeNames(d, inc) {
+    if (!inc || typeof inc !== 'object') return false; const cur = NM(d); let ch = false;
+    Object.entries(inc.alias || {}).slice(0, 600).forEach(([k, e]) => {
+      if (typeof k !== 'string' || !k || k.length > 80 || !e || typeof e !== 'object' || !Number.isFinite(+e.at)) return;
+      const to = e.to == null ? null : cn(e.to); if (e.to != null && !to) return;
+      const o = cur.alias[k]; if (!o || +e.at > (o.at || 0)) { cur.alias[k] = { to, at: +e.at }; ch = true; }
+    });
+    Object.entries(inc.saved || {}).slice(0, 600).forEach(([k, e]) => {
+      if (typeof k !== 'string' || !e || typeof e !== 'object' || !Number.isFinite(+e.at)) return;
+      const name = cn(e.name); if (!name || name.toLowerCase() !== k) return;
+      const o = cur.saved[k]; if (!o || +e.at > (o.at || 0)) { const n = { name, at: +e.at }; if (e.del) n.del = 1; cur.saved[k] = n; ch = true; }
+    });
+    return ch;
+  }
+  const savedList = d => Object.entries(NM(d).saved).filter(([k, e]) => e && !e.del && e.name).map(([k, e]) => e.name).sort((a, b) => a.localeCompare(b));
+  // every partner/opponent name in history with the number of games it appears in (own names left out)
+  function historyNames(d) {
+    const mine = myNames(d), m = new Map();
+    live(d).forEach(s => Object.values(s.games || {}).forEach(g => { if (g.gone) return; new Set((g.partner || []).concat(g.opp || [])).forEach(n => { if (!n || n === '?' || mine.has(String(n).toLowerCase())) return; m.set(n, (m.get(n) || 0) + 1); }); }));
+    return [...m.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+  // ---- likely matches (suggestions only)
+  const normN = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = []; for (let j = 0; j <= b.length; j++) prev[j] = j;
+    for (let i = 1; i <= a.length; i++) { const cur = [i]; let lo = i; for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < lo) lo = cur[j]; } if (lo > max) return max + 1; prev = cur; }
+    return prev[b.length];
+  }
+  function likeReason(a, b) {
+    const na = normN(a), nb = normN(b); if (!na || !nb) return null;
+    const ca = na.replace(/ /g, ''), cb = nb.replace(/ /g, '');
+    if (ca === cb) return 'case, spacing or punctuation';
+    const ta = na.split(' '), tb = nb.split(' '), sh = ta.length <= tb.length ? ta : tb, lg = sh === ta ? tb : ta;
+    const rest = sh.slice(1).every((t, i) => lg[i + 1] && lg[i + 1].startsWith(t));
+    if (rest && (sh[0] === lg[0] || (sh.length > 1 && sh[0].length === 1 && lg[0].startsWith(sh[0])))) return 'prefix or initial';
+    const mn = Math.min(ca.length, cb.length);
+    if (mn >= 5 && lev(ca, cb, mn >= 9 ? 2 : 1) <= (mn >= 9 ? 2 : 1)) return 'small typo';
+    return null;
+  }
+  function likelyGroups(list) {
+    const p = list.map((_, i) => i), f = i => (p[i] === i ? i : (p[i] = f(p[i]))), why = {};
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const r = likeReason(list[i].name, list[j].name); if (r) { p[f(i)] = f(j); (why[i] = why[i] || r); (why[j] = why[j] || r); } }
+    const gs = {}; list.forEach((x, i) => { (gs[f(i)] = gs[f(i)] || []).push(i); });
+    return Object.values(gs).filter(g => g.length > 1).map(g => ({ names: g.map(i => list[i]), why: why[g[0]] || why[g[1]] || 'similar' })).sort((a, b) => b.names.reduce((s, x) => s + x.n, 0) - a.names.reduce((s, x) => s + x.n, 0));
+  }
+  // ---- changes (all produce one undo step)
+  function renameAll(d, from, to) {
+    const at = nextAt(d), fl = from.toLowerCase(), tl = to.toLowerCase(), n = NM(d); let games = 0;
+    Object.keys(n.alias).forEach(k => { const e = n.alias[k]; if (e && e.to && e.to.toLowerCase() === fl && k !== fl) n.alias[k] = { to, at }; });
+    n.alias[fl] = { to, at };
+    if (tl !== fl && n.alias[tl]) n.alias[tl] = { to: null, at };
+    live(d).forEach(s => {
+      let ch = false;
+      Object.values(s.games || {}).forEach(g => { let hit = false; ['partner', 'opp'].forEach(f => { if (!Array.isArray(g[f])) return; g[f] = g[f].map(x => { if (String(x).toLowerCase() === fl && x !== to) { hit = true; return to; } return x; }); }); if (hit) { ch = true; games++; } });
+      if (ch) s.updated = at;
+    });
+    const sv = n.saved[fl];
+    if (sv && !sv.del) { if (tl !== fl) n.saved[fl] = { name: sv.name, del: 1, at }; if (!n.saved[tl] || n.saved[tl].del || tl === fl) n.saved[tl] = { name: to, at }; }
+    return games;
+  }
+  function addSaved(d, name) { const n = NM(d), k = name.toLowerCase(); n.saved[k] = { name, at: nextAt(d) }; }
+  function removeSaved(d, name) { const n = NM(d), k = name.toLowerCase(), e = n.saved[k]; n.saved[k] = { name: e ? e.name : name, del: 1, at: nextAt(d) }; }
+  function renameSavedOnly(d, from, to) { const n = NM(d), fl = from.toLowerCase(), tl = to.toLowerCase(), at = nextAt(d); if (tl !== fl) n.saved[fl] = { name: from, del: 1, at }; n.saved[tl] = { name: to, at }; }
+  function undoTo(beforeStr) {
+    const d = load(), b = JSON.parse(beforeStr), at = nextAt(d), cur = NM(d), bn = b.names || {};
+    Object.keys(b.sessions || {}).forEach(id => { if (JSON.stringify(d.sessions[id]) !== JSON.stringify(b.sessions[id])) { d.sessions[id] = b.sessions[id]; d.sessions[id].updated = at; } });
+    ['alias', 'saved'].forEach(kind => {
+      const old = bn[kind] || {}; new Set(Object.keys(cur[kind]).concat(Object.keys(old))).forEach(k => {
+        const c = cur[kind][k], o = old[k]; if (JSON.stringify(c) === JSON.stringify(o)) return;
+        cur[kind][k] = o ? Object.assign({}, o, { at }) : (kind === 'alias' ? { to: null, at } : { name: (c && c.name) || k, del: 1, at });
+      });
+    });
+    save(d);
+  }
+  let undoT = null;
+  function showUndo(msg, beforeStr) {
+    let el = document.getElementById('undobar');
+    if (!el) { el = document.createElement('div'); el.id = 'undobar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.innerHTML = '<span class="undomsg"></span><button type="button" class="btn sm" id="undobtn">Undo</button>';
+    el.querySelector('.undomsg').textContent = msg; el.hidden = false; clearTimeout(undoT);
+    undoT = setTimeout(() => { el.hidden = true; }, 12000);
+    el.querySelector('#undobtn').onclick = () => { el.hidden = true; clearTimeout(undoT); undoTo(beforeStr); H.toast('Undone.'); if (isRoute()) render(); };
+  }
+  function change(msg, fn) {
+    const d = load(), before = JSON.stringify(d); const r = fn(d); if (r === false) return false;
+    save(d); showUndo(msg, before); render(); return true;
+  }
+  let nmOpen = null, svOpen = null, nmMsg = '';
+  function renderNames() {
+    const d = load(), mine = myNames(d), list = historyNames(d), groups = likelyGroups(list), saved = savedList(d), cnt = new Map(list.map(x => [x.name.toLowerCase(), x.n]));
+    const rowN = x => '<span class="mnname"><b>' + H.esc(x.name) + '</b> <span class="small muted">' + x.n + (x.n === 1 ? ' game' : ' games') + '</span></span>';
+    const editor = nm => {
+      const others = list.filter(x => x.name !== nm);
+      const g = groups.find(gr => gr.names.some(x => x.name === nm)), mates = g ? g.names.filter(x => x.name !== nm).map(x => x.name) : [];
+      const opts = mates.concat(others.map(x => x.name).filter(n => !mates.includes(n)));
+      return '<div class="mned" data-ed="' + H.esc(nm) + '"><label for="mnnew"><b>New name</b></label><input id="mnnew" type="text" maxlength="40" autocomplete="off" autocapitalize="words" value="' + H.esc(nm) + '">' +
+        '<div class="row"><button type="button" class="btn mnbtn" id="mnren">Rename everywhere</button></div>' +
+        (opts.length ? '<label for="mnmerge"><b>Or merge into another name</b></label><select id="mnmerge" class="bigsel">' + opts.map(n => '<option value="' + H.esc(n) + '">' + H.esc(n) + '</option>').join('') + '</select><div class="row"><button type="button" class="btn sec mnbtn" id="mnmergego">Merge into this name</button></div>' : '') +
+        '<p class="small err" id="mnerr" role="alert" hidden></p><div class="row"><button type="button" class="btn sec mnbtn" id="mncancel">Cancel</button></div></div>';
+    };
+    const nameRow = x => '<li class="mnitem"><button type="button" class="mnopen" data-nm="' + H.esc(x.name) + '" aria-expanded="' + (nmOpen === x.name) + '">' + rowN(x) + '<span class="mnchev" aria-hidden="true">' + (nmOpen === x.name ? '\u25B2' : '\u25BC') + '</span></button>' + (nmOpen === x.name ? editor(x.name) : '') + '</li>';
+    const svRow = nm => '<li class="mnitem" data-sv="' + H.esc(nm) + '"><div class="mnsv"><span class="mnname"><b>' + H.esc(nm) + '</b>' + (cnt.has(nm.toLowerCase()) ? ' <span class="small muted">' + cnt.get(nm.toLowerCase()) + ' games</span>' : '') + '</span>' +
+      '<button type="button" class="btn sec mnbtn" data-svren="' + H.esc(nm) + '">Rename</button><button type="button" class="btn sec mnbtn" data-svdel="' + H.esc(nm) + '">Remove</button></div>' +
+      (svOpen === nm ? '<div class="mned" data-sved="' + H.esc(nm) + '"><label for="svnew2"><b>New name</b></label><input id="svnew2" type="text" maxlength="40" autocomplete="off" autocapitalize="words" value="' + H.esc(nm) + '">' +
+        (cnt.has(nm.toLowerCase()) ? '<label class="mncheck"><input type="checkbox" id="svalso" checked> Also rename in my history (' + cnt.get(nm.toLowerCase()) + ' games)</label>' : '') +
+        '<p class="small err" id="sverr2" role="alert" hidden></p><div class="row"><button type="button" class="btn mnbtn" id="svsave">Save</button><button type="button" class="btn sec mnbtn" id="svcancel">Cancel</button></div></div>' : '') + '</li>';
+    H.app.innerHTML = '<div class="card" id="namespage"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>Manage names</h1>' +
+      '<p class="small muted">The partners and opponents in your Play History on this device. A rename or merge changes every game, session and pickup alike, and is kept in your export and backup. Your own played-as name is never listed or changed here. Nobody else\u2019s data changes.</p></div>' +
+      '<div class="card" id="savedcard"><h2>Saved players</h2><p class="small muted">Add the people you play with ahead of time. They show first when you pick a name for a pickup game.</p>' +
+      '<div class="mnadd"><input id="svnew" type="text" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Add a name" aria-label="Add a saved player"><button type="button" class="btn mnbtn" id="svadd">Add</button></div><p class="small err" id="sverr" role="alert" hidden></p>' +
+      (saved.length ? '<ul class="mnlist" id="svlist">' + saved.map(svRow).join('') + '</ul>' : '<p class="muted" id="svnone">No saved players yet.</p>') + '</div>' +
+      (groups.length ? '<div class="card" id="matchcard"><h2>Likely matches</h2><p class="small muted">These may be the same person. Tap a name to rename it or merge it into the other.</p>' + groups.map((g, i) => '<div class="mngroup" data-grp="' + i + '"><p class="small muted mnwhy">Looks alike: ' + H.esc(g.why) + '</p><ul class="mnlist">' + g.names.map(nameRow).join('') + '</ul></div>').join('') + '</div>' : '') +
+      '<div class="card" id="allcard"><h2>All names</h2>' + (list.length ? '<ul class="mnlist" id="alllist">' + list.map(nameRow).join('') + '</ul>' : '<p class="muted" id="nonames">No partner or opponent names in your history yet.</p>') + '</div>';
+    const bad = (id, t) => { const e = H.$(id); e.hidden = false; e.textContent = t; };
+    const chk = (v, errId, skip) => { const t = cn(v); if (t.length < 2) { bad(errId, 'Type a name (at least 2 characters).'); return null; } if (mine.has(t.toLowerCase())) { bad(errId, 'That is your own name. Pick a different one.'); return null; } return t; };
+    H.app.querySelectorAll('.mnopen').forEach(b => b.onclick = () => { nmOpen = nmOpen === b.dataset.nm ? null : b.dataset.nm; svOpen = null; renderNames(); const i = H.$('#mnnew'); if (i) i.focus(); });
+    const cancel = H.$('#mncancel'); if (cancel) cancel.onclick = () => { nmOpen = null; renderNames(); };
+    const ren = H.$('#mnren'); if (ren) { const go = () => { const from = nmOpen, to = chk(H.$('#mnnew').value, '#mnerr'); if (!to) return; if (to === from) { bad('#mnerr', 'That is already the name.'); return; } nmOpen = null; change('Renamed \u201C' + from + '\u201D to \u201C' + to + '\u201D.', dd => { renameAll(dd, from, to); }); }; ren.onclick = go; H.$('#mnnew').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } else if (e.key === 'Escape') { nmOpen = null; renderNames(); } }; }
+    const mg = H.$('#mnmergego'); if (mg) mg.onclick = () => { const from = nmOpen, to = H.$('#mnmerge').value; if (mine.has(String(to).toLowerCase())) { bad('#mnerr', 'That is your own name.'); return; } nmOpen = null; change('Merged \u201C' + from + '\u201D into \u201C' + to + '\u201D.', dd => { renameAll(dd, from, to); }); };
+    const add = H.$('#svadd'); if (add) { const go = () => { const t = chk(H.$('#svnew').value, '#sverr'); if (!t) return; if (savedList(load()).some(x => x.toLowerCase() === t.toLowerCase())) { bad('#sverr', 'Already saved.'); return; } change('Saved \u201C' + t + '\u201D.', dd => { addSaved(dd, t); }); const i = H.$('#svnew'); if (i) i.focus(); }; add.onclick = go; H.$('#svnew').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } }; }
+    H.app.querySelectorAll('[data-svdel]').forEach(b => b.onclick = () => { const nm = b.dataset.svdel; change('Removed \u201C' + nm + '\u201D from saved players.', dd => { removeSaved(dd, nm); }); });
+    H.app.querySelectorAll('[data-svren]').forEach(b => b.onclick = () => { svOpen = svOpen === b.dataset.svren ? null : b.dataset.svren; nmOpen = null; renderNames(); const i = H.$('#svnew2'); if (i) { i.focus(); i.select(); } });
+    const sc = H.$('#svcancel'); if (sc) sc.onclick = () => { svOpen = null; renderNames(); };
+    const ss = H.$('#svsave'); if (ss) { const go = () => { const from = svOpen, to = chk(H.$('#svnew2').value, '#sverr2'); if (!to) return; if (to === from) { svOpen = null; renderNames(); return; } const also = H.$('#svalso') && H.$('#svalso').checked; svOpen = null; change('Renamed saved player \u201C' + from + '\u201D to \u201C' + to + '\u201D' + (also ? ' and in history.' : '.'), dd => { if (also) renameAll(dd, from, to); else renameSavedOnly(dd, from, to); }); }; ss.onclick = go; H.$('#svnew2').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } else if (e.key === 'Escape') { svOpen = null; renderNames(); } }; }
+  }
+
   // ---------- pages
   const fmtDay = s => { if (!s) return ''; const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
-  const isRoute = () => /^#\/history(\/(add|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
+  const isRoute = () => /^#\/history(\/(add|names|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
   function homeHTML() {
     const d = load(), list = live(d); if (!list.length) return '';
     const st = stats(list);
@@ -392,6 +550,7 @@
   }
   function render() {
     if (location.hash === '#/history/add') return renderForm(null);
+    if (location.hash === '#/history/names') return renderNames();
     const me_ = location.hash.match(/^#\/history\/([a-f0-9]{16,32})\/edit$/);
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
@@ -402,7 +561,7 @@
     const rows = list.map(rowHTML).join('');
     H.app.innerHTML = '<div class="card" id="histpage"><p><a href="#/" class="small">\u2190 Home</a></p><h1>\u{1F4D2} Play History</h1>' +
       '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '</div>' + rem +
-      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || '<p class="muted">No games yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>') + '</div>' +
+      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || '<p class="muted">No games yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>') + '</div>' +
       '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
       '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
     H.$('#histadd').onclick = () => { location.hash = '#/history/add'; };
@@ -446,7 +605,7 @@
     };
   }
   function exportFile() {
-    const d = load(); const out = { app: 'pickleball-zero-history', v: 1, exported: Date.now(), sessions: d.sessions };
+    const d = load(); const out = Object.assign({ app: 'pickleball-zero-history', v: 1, exported: Date.now(), sessions: d.sessions }, namesOut(d));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
     a.download = 'play-history-' + todayStr() + '.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     d.lastExport = Date.now(); d.remindBase = 0; save(d); H.toast('History exported. Keep the file somewhere safe.', 4000); if (isRoute()) render();
@@ -484,11 +643,11 @@
   }
   async function seal(key, obj) { const n = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n, additionalData: HSALT }, key, tenc.encode(JSON.stringify(obj))); const o = new Uint8Array(12 + ct.byteLength); o.set(n); o.set(new Uint8Array(ct), 12); const s = b64u(o); if (s.length > MAXB) throw new Error('Your history is too big for the online copy. Export a file instead.'); return s; }
   async function unseal(key, s) { const b = unb64u(s); const j = JSON.parse(tdec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: HSALT }, key, b.slice(12)))); return j && typeof j.sessions === 'object' ? j : { sessions: {} }; }
-  const payload = d => ({ app: 'pickleball-zero-history', v: 1, sessions: d.sessions });
+  const payload = d => Object.assign({ app: 'pickleball-zero-history', v: 1, sessions: d.sessions }, namesOut(d));
   const errText = e => (e && e.status === 429) ? (e.message || 'Too many tries. Wait 10 minutes.') : (e && e.message && !/fetch|network|JSON/i.test(e.message) ? e.message : 'Could not reach the online copy. It will try again.');
   let bkBusy = false, bkAgain = false, bkTimer = null;
   function bkSchedule(ms) { if (!bkOn() || !canBk()) return; clearTimeout(bkTimer); bkTimer = setTimeout(() => { bkSync(); }, ms == null ? 3000 : ms); }
-  function typing() { const a = document.activeElement; return !!(a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.closest && a.closest('#histone,#histbk,#histform')); }
+  function typing() { const a = document.activeElement; return !!(a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.closest && a.closest('#histone,#histbk,#histform,#namespage,#savedcard,#allcard,#matchcard')); }
   async function bkSync() {
     const c0 = cfg(); if (!c0 || c0.gone || !canBk()) return;
     if (bkBusy) { bkAgain = true; return; } bkBusy = true; let changed = false;
@@ -500,7 +659,7 @@
         catch (e) { if (e && (e.status === 404 || (e.data && e.data.gone))) { const c = cfg(); if (c && c.c === c0.c) setCfg(Object.assign(c, { gone: true, err: '' })); return; } throw e; }
         const remote = await unseal(key, g.blob);
         const d = load(); const r = mergeAll(d, remote); if (r.added || r.merged) { H.LS.set(K, d); changed = true; }
-        const m = { sessions: JSON.parse(JSON.stringify(remote.sessions || {})) }; const r2 = mergeAll(m, d);
+        const m = { sessions: JSON.parse(JSON.stringify(remote.sessions || {})), names: JSON.parse(JSON.stringify(remote.names || {})) }; const r2 = mergeAll(m, d);
         let v = g.version;
         if (r2.added || r2.merged) {
           const p = await H.rpc('pl_hist_put', { p_id: id, p_version: g.version, p_blob: await seal(key, payload(d)) });

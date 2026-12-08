@@ -399,6 +399,8 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 
 /* Toasts on pages without the phone bar sit inside the page header (left of the Live dot and theme button) */
 .toast.hdr{top:calc(var(--hdrh, 56px) + env(safe-area-inset-top));bottom:auto;left:50%;transform:translateX(-50%);max-width:min(520px,calc(100% - 24px));font-size:13px;line-height:1.2;padding:3px 10px;z-index:40;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.joinbox,.pastebox{margin-top:.5rem}.pastebox summary{cursor:pointer;min-height:36px;display:flex;align-items:center;font-weight:700}
+.joinbox .row input,.pastebox .row input{min-width:0;font-size:16px}
 
 </style>
 </head>
@@ -4441,6 +4443,41 @@ function renderPrint() {
   <h2>Standings</h2>${standingsTable()}`;
 }
 // ---------- HOME
+// "Join session" (multi-phone home): paste a session link so a Home Screen app (no address bar, its own storage) can open
+// it and save it to this device's list. Only this app's own address and session routes are accepted; the route is
+// rebuilt from the parsed parts, so nothing else is ever opened. Opening then goes through the normal path (load ->
+// rememberSession), and a player link shows the usual "Who are you?" picker.
+const SESS_RE = /^\/s\/([a-f0-9]{32}|[a-f0-9]{16})(?:\/(admin|tv|print|watch)|\/p\/([A-Za-z0-9_-]{1,100}))?\/?$/;
+function parseSessionPaste(text) {
+  let t = String(text || '').trim();
+  if (/^\/?s\//.test(t)) t = '#/' + t.replace(/^\//, '');
+  const sp = window.PLSync && window.PLSync.splitPasted ? window.PLSync.splitPasted(t) : (/^#/.test(t) ? { hash: t } : null);
+  if (!sp || !sp.hash) return null;
+  const h = sp.hash.replace(/^#/, ''), i = h.indexOf('?'), path = i >= 0 ? h.slice(0, i) : h, qs = i >= 0 ? h.slice(i + 1) : '';
+  const m = path.match(SESS_RE); if (!m) return null;
+  const q = new URLSearchParams(qs); const keys = [...q.keys()];
+  const view = m[2] || (m[3] ? 'player' : 'watch');
+  if (view === 'admin' || view === 'print') {
+    const k = q.get('key');
+    if (!k || !/^[A-Za-z0-9_-]{8,100}$/.test(k) || keys.some(x => x !== 'key')) return null;
+    return sl(m[1], view, k);
+  }
+  if (keys.length) return null;
+  return m[3] ? sl(m[1], 'p/' + m[3]) : sl(m[1], m[2] === 'tv' ? 'tv' : '');
+}
+function bindJoinSession() {
+  const b = $('#joinsess'), box = $('#joinbox'); if (!b || !box) return;
+  b.onclick = () => { box.hidden = !box.hidden; b.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) $('#joinurl').focus(); };
+  const goJoin = () => {
+    const inp = $('#joinurl'), err = $('#joinerr');
+    const h = parseSessionPaste(inp.value);
+    if (!h) { err.hidden = false; err.textContent = /#\/link\//.test(inp.value) ? 'That is a device link. Use "Paste a device link" in Your devices.' : 'That is not a session link from this app. Paste the whole player, spectator or organizer link.'; return; }
+    err.hidden = true; inp.value = '';
+    go(h);
+  };
+  $('#joingo').onclick = goJoin;
+  $('#joinurl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); goJoin(); } };
+}
 function renderHome() {
   const mine = LS.get('pz-mine', []);
   $('#sessname').textContent = '';
@@ -4448,7 +4485,8 @@ function renderHome() {
   <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
   <div class="row gametype" id="newgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-newgt="doubles" aria-pressed="true">Doubles</button><button type="button" data-newgt="singles" aria-pressed="false">Singles</button></div><span class="small muted">Pick the format after creating.</span></div>
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
-  <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
+  <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV">${REMOTE ? '<button class="btn sec sm" id="joinsess" type="button" aria-expanded="false" aria-controls="joinbox">🔗 Join session</button>' : ''}</div>
+  ${REMOTE ? `<div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>` : ''}
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices, an encrypted copy of what you organize that only your linked devices can read), and you can remove them anytime.</p></div>
   ${homeListHTML()}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
@@ -4457,6 +4495,7 @@ function renderHome() {
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
+  bindJoinSession();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
   app.querySelectorAll('[data-newgt]').forEach(b => b.onclick = () => app.querySelectorAll('[data-newgt]').forEach(x => x.setAttribute('aria-pressed', String(x === b))));
@@ -4539,6 +4578,7 @@ if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body
 function syncOn() { return REMOTE && !!window.PLSync && !!(window.crypto && crypto.subtle); }
 if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn, a) => window.PLRemote.rpc(fn, a),
   goHome: () => { S = null; stopLive(); boot(); },
+  onLinkPage: () => { route = { view: 'link' }; $('#sessname').textContent = ''; },
   onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
 boot();
 })();

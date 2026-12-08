@@ -256,6 +256,10 @@
     <div class="row"><button class="btn sec sm" id="linkdev">Link another device</button>${on ? '<button class="btn sec sm" id="syncnow">Sync now</button>' : ''}</div>
     ${on ? `<p class="small muted" id="syncstat">${H.esc(statusText())}</p>` : ''}
     <div id="linkpanel"></div>
+    <details class="small pastebox" id="pastebox"><summary>Paste a device link</summary>
+      ${standalone() ? '<p class="small muted">Opened from your Home Screen? Make a link in your browser and paste it here.</p>' : '<p class="small muted">Copy the one-time link from your other device and paste it here.</p>'}
+      <div class="row"><input id="pastelink" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the one-time device link" aria-label="One-time device link"><button class="btn sec sm" id="pastego" type="button">Continue</button></div>
+      <p class="small err" id="pasteerr" role="alert" hidden></p></details>
     <details class="small syncinfo"><summary>How it works and its limits</summary><p>${LIMITS}</p></details></div>`;
   }
   function statusText() { const st = status; return st.err ? 'Sync problem: ' + st.err : st.at ? 'Last synced ' + new Date(st.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Syncing\u2026'; }
@@ -306,11 +310,46 @@
     const b = H.$('#linkdev'); if (b) b.onclick = () => newLink();
     const sn = H.$('#syncnow'); if (sn) sn.onclick = async () => { sn.disabled = true; await syncNow(); };
     renderPanel(); fillDevices();
+    const pb = H.$('#pastego'); if (pb) pb.onclick = pasteDeviceLink;
+    const pi = H.$('#pastelink'); if (pi) pi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); pasteDeviceLink(); } };
+  }
+  // Shows the same "Link this device?" page as opening the link (renderJoin), without putting the link in the address bar.
+  let pastedLink = null;
+  function pasteDeviceLink() {
+    const inp = H.$('#pastelink'), err = H.$('#pasteerr'); if (!inp) return;
+    const p = splitPasted(inp.value), m = p && p.hash ? p.hash.match(LINK_RE) : null;
+    if (!m) {
+      err.hidden = false;
+      err.textContent = p && /^#\/s\//.test(p.hash) ? 'That is a session link. Use "Join session" on the home page for it.' : 'That is not a device link from this app. Paste the whole one-time link (it contains #/link/…).';
+      return;
+    }
+    err.hidden = true; inp.value = '';
+    pastedLink = p.hash;
+    if (H.onLinkPage) H.onLinkPage();
+    renderJoin();
+  }
+
+  // ---------- pasted links (Home Screen apps have no address bar: copy the link in the browser, paste it here)
+  const standalone = () => { try { return navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; } };
+  const normPath = p => { p = String(p || '/').replace(/index\.html$/i, ''); return p.endsWith('/') ? p : p + '/'; };
+  // Splits pasted text into the part before "#" and the hash. The part before must be empty or this app's own address
+  // (same origin and same folder); anything else is refused. Only reads the text; never navigates by itself.
+  function splitPasted(text) {
+    let t = String(text || '').trim().replace(/^<|>$/g, '').trim();
+    if (!t || /\s/.test(t)) return null;
+    const i = t.indexOf('#');
+    const before = i >= 0 ? t.slice(0, i) : '', hash = i >= 0 ? t.slice(i) : '';
+    if (before) {
+      let u; try { u = new URL(before, location.href); } catch (e) { return null; }
+      if (u.protocol !== location.protocol || u.origin !== location.origin || normPath(u.pathname) !== normPath(location.pathname) || u.search) return null;
+    }
+    return { before, hash };
   }
   const LINK_RE = /^#\/link\/([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/;
   const isLinkRoute = () => /^#\/link\//.test(location.hash);
   function renderJoin() {
-    const m = location.hash.match(LINK_RE);
+    const m = (pastedLink || location.hash).match(LINK_RE);
+    pastedLink = null;
     const home = () => { history.replaceState(null, '', location.pathname + location.search + '#/'); H.goHome(); };
     if (location.hash === '#/link/done') { home(); return; }
     if (!m) { H.app.innerHTML = '<div class="card"><h1>This link is not complete</h1><p>Copy the whole link from your other device, or make a new one there.</p><p><a class="btn sec" href="#/" id="linkhome">Back</a></p></div>'; return; }
@@ -343,5 +382,5 @@
     clearInterval(iv); iv = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 45000);
     if (linked()) schedule(50);
   }
-  window.PLSync = { homeHTML, bindHome, renderJoin, isLinkRoute, newLink, init, noteSet, syncNow, schedule, linked, makeLink, join, unlink, devices, deviceLabel, me, status: () => status, LISTS };
+  window.PLSync = { homeHTML, bindHome, renderJoin, isLinkRoute, splitPasted, newLink, init, noteSet, syncNow, schedule, linked, makeLink, join, unlink, devices, deviceLabel, me, status: () => status, LISTS };
 })();

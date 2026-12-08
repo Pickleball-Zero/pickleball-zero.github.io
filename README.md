@@ -55,6 +55,8 @@ Messages (toasts) appear just under the page header on pages without the phone b
 
 The multi-phone home page keeps a private list of sessions opened on that device. A missing session is marked “no longer available.” You can remove any entry from the list (it is not deleted for anyone else).
 
+**Join session and Paste a device link** (multi-phone home): a Home Screen app has its own storage, separate from the browser, and no address bar, so links opened from a tap or a QR code land in the browser. **🔗 Join session** (next to Try a demo session) opens a box to paste a player, spectator or organizer link; it opens that session here and saves it to this device's list, the same as opening the link normally (a player link shows the usual "Who are you?" picker). **Paste a device link** (in the Your devices card) takes the one-time link from "Link another device" and shows the same "Link this device?" confirmation. Both accept the full link or just its `#/...` part, and only links to this app itself: any other address is refused with a message, and nothing else is ever opened. The pasted text is not logged or stored, and the input is cleared after use. There is no short session code, so links only. Only what you organize syncs across linked devices; sessions you joined as a player or spectator are saved on each device separately.
+
 An organizer can delete a session from the database (Data tab, or the home list when this device has the organizer link). That is separate from removing an entry on this device. Player links cannot delete.
 
 ## Leagues (multi-phone)

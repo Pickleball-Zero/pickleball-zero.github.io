@@ -144,13 +144,11 @@
     if (editId && !isPickup(old)) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/history">Back</a></p></div>'; return; }
     const og = old ? old.games.g : null, E = window.PLEngine;
     let kind = og ? (og.kind === 'singles' ? 'singles' : 'doubles') : 'doubles', w = null, typedMode = false, to = (og && og.to) || 11;
-    const opts = nameChoices(d).map(c => '<option value="' + H.esc(c.name) + '"></option>').join('');
-    const nameIn = (id, label, val) => '<label for="' + id + '"><b>' + label + '</b></label><input id="' + id + '" list="pfnames" type="text" maxlength="40" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Pick or type a name" value="' + H.esc(val || '') + '">';
+    const nameIn = (id, label, val) => '<label for="' + id + '"><b>' + label + '</b></label><div class="pkwrap"><input id="' + id + '" type="text" maxlength="40" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Pick or type a name" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + id + '-list" value="' + H.esc(val || '') + '"><div class="pklist" id="' + id + '-list" role="listbox" aria-label="' + label + ' choices" hidden></div></div>';
     H.app.innerHTML = '<div class="card" id="histform"><p><a href="#/history' + (old ? '/' + H.esc(editId) : '') + '" class="small">\u2190 ' + (old ? 'Back' : 'Play History') + '</a></p><h1>' + (old ? 'Edit game' : 'Add a game') + '</h1>' +
       '<p class="small muted">A game you played outside a session. Saved only on this device, tagged \u201CPickup game\u201D, and counted in your totals.</p>' +
       '<label for="pfwhen"><b>Date and time</b></label><input id="pfwhen" type="datetime-local" value="' + H.esc(old ? old.date + 'T' + (old.time || '12:00') : nowLocal()) + '">' +
       '<div class="row" style="margin-top:12px"><b>Format</b><div class="seg" role="group" aria-label="Format"><button type="button" data-pfk="doubles" aria-pressed="' + (kind === 'doubles') + '">Doubles</button><button type="button" data-pfk="singles" aria-pressed="' + (kind === 'singles') + '">Singles</button></div></div>' +
-      '<datalist id="pfnames">' + opts + '</datalist>' +
       '<div id="pfpartner"' + (kind === 'singles' ? ' hidden' : '') + '>' + nameIn('pfp', 'Partner', og && og.partner[0]) + '</div>' +
       nameIn('pfo1', kind === 'singles' ? 'Opponent' : 'Opponent 1', og && og.opp[0]) + '<div id="pfopp2"' + (kind === 'singles' ? ' hidden' : '') + '>' + nameIn('pfo2', 'Opponent 2', og && og.opp[1]) + '</div>' +
       '<div class="row" style="margin-top:12px"><label for="pfto"><b>Game to</b></label><select id="pfto" class="bigsel" style="font-size:18px;min-height:44px;min-width:4em">' + PTO.slice().sort((a, b) => a - b).map(v => '<option value="' + v + '">' + v + '</option>').join('') + '</select><span class="small muted">win by 2</span></div>' +
@@ -181,7 +179,7 @@
     tsel.onchange = () => { fillWin(); fillLose(); update(); }; wsel.onchange = () => { fillLose(); update(); }; lsel.onchange = update;
     [i0, i1].forEach(i => { i.oninput = update; i.onfocus = () => i.select(); });
     tbtn.onclick = () => { const open = typed.hidden; typed.hidden = !open; tbtn.setAttribute('aria-expanded', String(open)); tbtn.textContent = open ? 'Use the quick picker' : '\u2328 Type both scores'; who.hidden = open; pick.hidden = open || w == null; update(); };
-    H.app.querySelectorAll('[data-pfk]').forEach(b => b.onclick = () => { kind = b.dataset.pfk; H.app.querySelectorAll('[data-pfk]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pfk === kind))); $('#pfpartner').hidden = $('#pfopp2').hidden = kind === 'singles'; $('#pfo1').previousElementSibling.querySelector('b').textContent = kind === 'singles' ? 'Opponent' : 'Opponent 1'; });
+    H.app.querySelectorAll('[data-pfk]').forEach(b => b.onclick = () => { kind = b.dataset.pfk; H.app.querySelectorAll('[data-pfk]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pfk === kind))); $('#pfpartner').hidden = $('#pfopp2').hidden = kind === 'singles'; $('#pfo1').closest('.pkwrap').previousElementSibling.querySelector('b').textContent = kind === 'singles' ? 'Opponent' : 'Opponent 1'; });
     // start values: from the saved game when editing (typed boxes when the picker can't show it)
     let startTyped = false;
     tsel.value = String(to); fillWin(); fillLose();
@@ -211,7 +209,7 @@
       x.sessions[id] = { id, pickup: true, name: 'Pickup game', me: null, meName: '', date: wv.slice(0, 10), time: wv.slice(11), ended: true, w: won ? 1 : 0, l: won ? 0 : 1, place: null, of: null, added: old ? old.added : now, updated: now, note: null, games: { g } };
       save(x); H.toast(old ? 'Game updated.' : 'Game saved.'); location.hash = '#/history/' + id;
     };
-    bindOfg();
+    bindOfg(); bindPickers(d);
     const del = $('#pfdel'); if (del) del.onclick = () => deletePickup(editId);
   }
   function deletePickup(id) {
@@ -311,6 +309,77 @@
       const box = b.closest('.ofg'); box.dataset.v = b.dataset.fofg;
       box.querySelectorAll('[data-fofg]').forEach(y => y.setAttribute('aria-pressed', String(y === b)));
     });
+  }
+
+  // ---------- name picker for pickup games: our own list (not the native suggestion list, which phones show poorly or not at all).
+  // Names come from this device's Play History games (partners/opponents, per game) and from the players of sessions saved on this
+  // device (the saved copies of sessions on the home list), counted once per session. Deduped ignoring case, most frequent first,
+  // the user's own names left out.
+  function savedSessionPlayers() {
+    const out = [];
+    try {
+      const mine = H.LS.get('pz-mine', []) || [], lasts = new Set(H.LS.get('pz-lasts', []) || []);
+      mine.forEach(x => {
+        if (!x || !x.id || !lasts.has(x.id)) return;
+        const c = H.LS.get('pz-last-' + x.id, null), st = c && (c.s || c);
+        if (st && Array.isArray(st.players)) out.push(st.players.filter(p => p && !p.removed && p.name).map(p => p.name));
+      });
+    } catch (e) { }
+    return out;
+  }
+  function myNames(d) {
+    const s = new Set(live(d).map(x => (x.meName || '').toLowerCase()).filter(Boolean));
+    try { const ln = H.LS.get('pz-last-name', ''); if (ln) s.add(String(ln).toLowerCase()); const pr = H.LS.get('pz-profile', null); if (pr && pr.name) s.add(String(pr.name).toLowerCase()); } catch (e) { }
+    return s;
+  }
+  function allNameChoices(d) {
+    const mine = myNames(d), m = new Map();
+    const add = (n, w) => { n = cn(n); const k = n.toLowerCase(); if (!n || n === '?' || mine.has(k)) return; const e = m.get(k) || { name: n, n: 0, c: new Map() }; e.n += w; e.c.set(n, (e.c.get(n) || 0) + w); m.set(k, e); };
+    live(d).forEach(s => Object.values(s.games || {}).forEach(g => { if (g.gone) return; (g.partner || []).concat(g.opp || []).forEach(n => add(n, 1)); }));
+    savedSessionPlayers().forEach(list => new Set(list.map(x => cn(x).toLowerCase())).forEach(k => { const n = list.find(x => cn(x).toLowerCase() === k); add(n, 1); }));
+    return [...m.values()].map(e => ({ name: [...e.c.entries()].sort((a, b) => b[1] - a[1])[0][0], n: e.n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+  const NAME_IDS = ['pfp', 'pfo1', 'pfo2'];
+  function bindPickers(d) {
+    const all = allNameChoices(d);
+    let open = null; // { inp, box, items, act }
+    const close = () => { if (!open) return; open.box.hidden = true; open.inp.setAttribute('aria-expanded', 'false'); open.inp.removeAttribute('aria-activedescendant'); open = null; };
+    const taken = me => new Set(NAME_IDS.filter(id => id !== me.id).map(id => { const e = H.$('#' + id); return e && !e.closest('[hidden]') ? cn(e.value).toLowerCase() : ''; }).filter(Boolean));
+    function draw(inp) {
+      const box = open.box, q = cn(inp.value).toLowerCase(), tk = taken(inp);
+      const list = all.filter(c => !tk.has(c.name.toLowerCase()) && (!q || c.name.toLowerCase().includes(q)));
+      const typed = cn(inp.value), exact = all.some(c => c.name.toLowerCase() === typed.toLowerCase());
+      let h = list.map((c, i) => '<div class="pkopt" role="option" id="' + inp.id + '-o' + i + '" data-name="' + H.esc(c.name) + '" aria-selected="false"><span>' + H.esc(c.name) + '</span></div>').join('');
+      if (typed && !exact && !tk.has(typed.toLowerCase())) h += '<div class="pkopt pkuse" role="option" id="' + inp.id + '-use" data-name="' + H.esc(typed) + '" aria-selected="false"><span>Use \u201C' + H.esc(typed) + '\u201D</span> <span class="small muted">new name</span></div>';
+      if (!h) h = '<div class="pkempty small muted">' + (all.length ? 'No matching names.' : 'No names saved on this device yet. Type a name to use it.') + '</div>';
+      box.innerHTML = h; open.items = [...box.querySelectorAll('.pkopt')]; open.act = -1;
+      open.items.forEach(el => { el.onpointerdown = ev => ev.preventDefault(); el.onclick = () => pick(el.dataset.name); });
+    }
+    function pick(name) { if (!open) return; const inp = open.inp; inp.value = name; close(); inp.dispatchEvent(new Event('change')); }
+    function show(inp) {
+      const box = H.$('#' + inp.id + '-list'); if (!box) return;
+      if (open && open.inp === inp) { draw(inp); return; }
+      close(); open = { inp, box, items: [], act: -1 }; box.hidden = false; inp.setAttribute('aria-expanded', 'true'); draw(inp);
+    }
+    const mark = () => { if (!open) return; open.items.forEach((el, i) => { el.classList.toggle('act', i === open.act); el.setAttribute('aria-selected', String(i === open.act)); }); if (open.act >= 0) { open.inp.setAttribute('aria-activedescendant', open.items[open.act].id); open.items[open.act].scrollIntoView({ block: 'nearest' }); } };
+    NAME_IDS.forEach(id => {
+      const inp = H.$('#' + id); if (!inp) return;
+      inp.addEventListener('focus', () => show(inp));
+      inp.addEventListener('click', () => show(inp));
+      inp.addEventListener('input', () => show(inp));
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault(); if (!open || open.inp !== inp) show(inp);
+          const n = open.items.length; if (!n) return;
+          open.act = e.key === 'ArrowDown' ? (open.act + 1) % n : (open.act <= 0 ? n - 1 : open.act - 1); mark();
+        } else if (e.key === 'Enter') {
+          if (open && open.inp === inp && !open.box.hidden) { e.preventDefault(); if (open.act >= 0) pick(open.items[open.act].dataset.name); else close(); }
+        } else if (e.key === 'Escape') { if (open) { e.preventDefault(); close(); } }
+        else if (e.key === 'Tab') close();
+      });
+      inp.addEventListener('blur', () => setTimeout(() => { if (open && open.inp === inp && !open.box.contains(document.activeElement)) close(); }, 120));
+    });
+    document.addEventListener('pointerdown', e => { if (open && !open.box.contains(e.target) && e.target !== open.inp) close(); }, true);
   }
 
   // ---------- pages

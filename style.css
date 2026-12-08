@@ -401,3 +401,6 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 .minerow.pollrow{flex-direction:column;align-items:stretch;gap:6px}.minerow.pollrow>.grow{width:100%;min-width:0}.minerow.pollrow .ptitle{overflow-wrap:anywhere}.minerow.pollrow .mineacts{width:100%}
 /* Play History online backup */
 #histbk h2{margin-top:0}.hbcode{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:.06em;overflow-wrap:anywhere;margin:6px 0;user-select:all}#hbstat.warn{color:var(--bad)}#histbk details{margin-top:10px}#histbk details .row input{min-width:0}
+/* Play History pickup games */
+#histform label{display:block;margin-top:12px}#histform input[type=text],#histform input[type=datetime-local]{width:100%;min-height:48px;font-size:18px;box-sizing:border-box}#histform .seg button{min-height:48px;min-width:96px}#histform .bad{margin-left:auto}#histform .scorer{display:flex;gap:12px;margin:8px 0}#histform .scorer .side{flex:1}#histform .scorer input{width:100%;min-height:52px;font-size:22px;box-sizing:border-box}#histform .histnote,#histpickup .histnote{width:100%;box-sizing:border-box}#histlist>.row{padding-bottom:8px;border-bottom:1px solid var(--line,#ddd);margin-bottom:4px}
+#histform .btn,#histpickup .btn{min-height:44px}

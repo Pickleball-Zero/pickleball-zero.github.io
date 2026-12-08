@@ -44,6 +44,7 @@
     const s = prev ? JSON.parse(JSON.stringify(prev)) : { id: S.id, added: now, games: {}, note: null };
     const firstStart = S.rounds.map(r => r.startedAt).filter(Boolean).sort()[0];
     s.name = S.name; s.me = me; s.meName = p.name; s.date = S.date || s.date || (firstStart ? dayOf(firstStart) : todayStr()); s.ended = !!S.ended;
+    if (validT(S.time)) s.stime = S.time;
     const seen = new Set();
     for (const r of S.rounds) {
       if (r.status === 'upcoming') continue;
@@ -54,6 +55,8 @@
         seen.add(m.id);
         const g = gameOf(S, r, m, me), old = s.games[m.id];
         s.games[m.id] = Object.assign(g, { at: (old && old.score === g.score && old.at) || now, note: old ? old.note || null : null });
+        if (old && old.ofg) s.games[m.id].ofg = old.ofg;
+        const st0 = r.startedAt || (old && old.start) || null; if (st0) s.games[m.id].start = st0;
       }
     }
     // a game whose score was cleared (or whose round was dropped) goes away, unless it carries a note
@@ -76,7 +79,8 @@
     const base = (b.updated || 0) > (a.updated || 0) ? b : a, other = base === a ? b : a;
     const out = JSON.parse(JSON.stringify(base)); out.games = out.games || {};
     for (const [id, g] of Object.entries(other.games || {})) {
-      if (!out.games[id]) out.games[id] = g; else out.games[id].note = newer(out.games[id].note, g.note);
+      if (!out.games[id]) out.games[id] = g; else { out.games[id].note = newer(out.games[id].note, g.note); const o = newerO(out.games[id].ofg, g.ofg); if (o) out.games[id].ofg = o; if (!out.games[id].start && g.start) out.games[id].start = g.start; }
+    if (!out.stime && other.stime) out.stime = other.stime;
     }
     out.note = newer(base.note, other.note); out.added = Math.min(a.added || Infinity, b.added || Infinity);
     return out;
@@ -155,7 +159,7 @@
       '<p id="pfconf" class="confirmline" aria-live="polite"></p>' +
       '<button type="button" class="btn sec sm typebtn" id="pftype" aria-expanded="false">\u2328 Type both scores</button>' +
       '<div id="pftyped" class="scorer" hidden><div class="side"><div class="nm">Our score</div><input id="pfs0" type="number" inputmode="numeric" min="0" max="99" aria-label="Our score"></div><div class="side"><div class="nm">Their score</div><input id="pfs1" type="number" inputmode="numeric" min="0" max="99" aria-label="Their score"></div></div>' +
-      '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
+      ofgFormHTML(og ? ofgOf(og) : 'unsure') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
       '<p class="small err" id="pferr" role="alert" hidden></p>' +
       '<div class="row" style="margin-top:12px"><button type="button" class="btn" id="pfsave">' + (old ? 'Save changes' : 'Save game') + '</button><a class="btn sec" href="#/history' + (old ? '/' + H.esc(editId) : '') + '">Cancel</a>' + (old ? '<button type="button" class="btn bad sm" id="pfdel">Delete game</button>' : '') + '</div></div>';
     const $ = s => H.$(s), tsel = $('#pfto'), wsel = $('#pfwin'), lsel = $('#pfl'), conf = $('#pfconf'), typed = $('#pftyped'), tbtn = $('#pftype'), pick = $('#pfpick'), who = $('#pfwho'), i0 = $('#pfs0'), i1 = $('#pfs1'), err = $('#pferr');
@@ -200,11 +204,14 @@
       const nt = $('#pfnote').value.slice(0, 1000).trim(), oldNote = og && og.note, now = Date.now();
       const note = (oldNote && oldNote.t === nt) ? oldNote : (nt || oldNote ? { t: nt, at: now } : null);
       const won = sc.a > sc.b, id = old ? old.id : [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+      const ofgEl = $('#pfofg'), ofgV = ofgEl ? ofgEl.dataset.v : 'unsure', oldO = og && og.ofg;
       const g = { rid: 'p', rn: 0, round: 'Pickup game', court: '', kind: kind, partner: p ? [p] : [], opp: o2 ? [o1, o2] : [o1], score: sc.a + '\u2013' + sc.b, won, to: +tsel.value, medal: null, at: now, note };
+      if (oldO && oldO.v === ofgV) g.ofg = oldO; else if (ofgV !== 'unsure' || oldO) g.ofg = { v: ofgV, at: now };
       const x = load();
       x.sessions[id] = { id, pickup: true, name: 'Pickup game', me: null, meName: '', date: wv.slice(0, 10), time: wv.slice(11), ended: true, w: won ? 1 : 0, l: won ? 0 : 1, place: null, of: null, added: old ? old.added : now, updated: now, note: null, games: { g } };
       save(x); H.toast(old ? 'Game updated.' : 'Game saved.'); location.hash = '#/history/' + id;
     };
+    bindOfg();
     const del = $('#pfdel'); if (del) del.onclick = () => deletePickup(editId);
   }
   function deletePickup(id) {
@@ -215,9 +222,10 @@
     const g = s.games.g, side = g.kind === 'singles' ? 'vs ' + sideText(g.opp) : 'with ' + sideText(g.partner) + ' vs ' + sideText(g.opp);
     H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>Pickup game</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
       '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' +
-      (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
+      ofgHTML(s.id, 'g', g) + (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
       '<div class="row"><a class="btn sec" id="pkedit" href="#/history/' + H.esc(s.id) + '/edit">Edit</a><button class="btn bad sm" id="pkdel" type="button">Delete game</button></div>' +
       '<p class="small muted">Saved only on this device (and in your online backup if it is on).</p></div>';
+    bindOfg();
     H.$('#pkdel').onclick = () => deletePickup(s.id);
   }
   const rowHTML = s => {
@@ -225,6 +233,85 @@
       return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '" data-pickup="1"><span class="grow"><b>Pickup game</b> <span class="pill">Pickup</span><br><span class="small muted">' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + ' \u00b7 ' + (g.partner.length ? 'with ' + sideText(g.partner) + ' ' : '') + 'vs ' + sideText(g.opp) + '</span></span><span class="histwl"><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ' + H.esc(g.score) + '</span></a>'; }
     return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '"><span class="grow"><b>' + H.esc(s.name || 'Session') + '</b><br><span class="small muted">' + H.esc(fmtDay(s.date)) + ' \u00b7 as ' + H.esc(s.meName || '') + '</span></span><span class="histwl">' + (s.w || 0) + '\u2013' + (s.l || 0) + '</span></a>';
   };
+
+  // ---------- first-game split (computed on the fly; nothing stored) and "Opponents' first game?" (optional per game)
+  const hm = ms => { const t = new Date(ms); return String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0'); };
+  const validT = t => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t);
+  // minutes of day for ordering on a date; null = unknown
+  function timeOf(s, g) {
+    if (s.pickup) return validT(s.time) ? s.time : null;
+    if (g.start) return hm(g.start);
+    if (validT(s.stime)) return s.stime;
+    return null;
+  }
+  const OFG = [['yes', 'Yes'], ['no', 'No'], ['unsure', 'Not sure']];
+  const ofgOf = g => (g && g.ofg && (g.ofg.v === 'yes' || g.ofg.v === 'no')) ? g.ofg.v : 'unsure';
+  const newerO = (a, b) => (!a ? b : !b ? a : ((b.at || 0) > (a.at || 0) ? b : a));
+  const roundOrder = (a, b) => (a[1].rn || 0) - (b[1].rn || 0) || String(a[1].court).localeCompare(String(b[1].court), undefined, { numeric: true }) || String(a[0]).localeCompare(String(b[0]));
+  // Every non-cleared game with a result (cut-throat games have no W/L and are left out), tagged first: true/false
+  function classify(list) {
+    const all = [];
+    list.forEach(s => {
+      const gs = Object.entries(s.games || {}).filter(([, g]) => !g.gone && g.won !== null);
+      let firstId = null;
+      if (!s.pickup) { const o = gs.slice().sort(roundOrder); firstId = o.length ? o[0][0] : null; }
+      gs.forEach(([id, g]) => all.push({ s, id, g, first: !s.pickup && id === firstId, t: timeOf(s, g) }));
+    });
+    // per local calendar date: order by time (unknown times go first: session games lead), ties -> session games before pickup games,
+    // then session round order, then added/id
+    const byDate = {};
+    all.forEach(x => { const k = x.s.date || ''; (byDate[k] = byDate[k] || []).push(x); });
+    Object.values(byDate).forEach(day => {
+      day.sort((a, b) => {
+        const ta = a.t == null ? '' : a.t, tb = b.t == null ? '' : b.t;
+        if (ta !== tb) return ta < tb ? -1 : 1;
+        if (!!a.s.pickup !== !!b.s.pickup) return a.s.pickup ? 1 : -1;
+        if (!a.s.pickup && a.s.id === b.s.id) return roundOrder([a.id, a.g], [b.id, b.g]);
+        return (a.s.added || 0) - (b.s.added || 0) || String(a.s.id).localeCompare(String(b.s.id));
+      });
+      const e = day[0]; if (e.s.pickup) e.first = true;
+    });
+    return all.filter(x => x.g.won !== null);
+  }
+  const rec = arr => { const w = arr.filter(x => x.g.won).length; return { games: arr.length, w, pct: arr.length ? Math.round(w / arr.length * 100) : null }; };
+  function splitStats(list) {
+    const all = classify(list);
+    return { first: rec(all.filter(x => x.first)), after: rec(all.filter(x => !x.first)), total: rec(all),
+      oppYes: rec(all.filter(x => ofgOf(x.g) === 'yes')), oppUnsure: all.filter(x => ofgOf(x.g) === 'unsure').length };
+  }
+  const pctTxt = r => r.pct == null ? '\u2013' : r.pct + '%';
+  function splitHTML(list) {
+    const x = splitStats(list);
+    const row = (label, r, cls, id) => '<tr class="' + (cls || '') + '" data-row="' + id + '"><th scope="row">' + label + '</th><td>' + r.games + '</td><td>' + r.w + '</td><td>' + pctTxt(r) + '</td></tr>';
+    return '<div class="tablewrap hsplitwrap"><table class="hsplit" id="hsplit"><thead><tr><th scope="col"></th><th scope="col">Games</th><th scope="col">Wins</th><th scope="col">Win %</th></tr></thead><tbody>' +
+      row('First games', x.first, '', 'first') + row('After first', x.after, '', 'after') + row('Total', x.total, 'tot', 'total') +
+      '<tr class="sep" data-row="oppf"><th scope="row">Opponents on their first game</th><td>' + x.oppYes.games + '</td><td>' + x.oppYes.w + '</td><td>' + pctTxt(x.oppYes) + '</td></tr>' +
+      '</tbody></table></div><p class="small muted hsplitnote">First games: your first game of each session, and a pickup game only if it is the earliest game that day.' +
+      (x.oppUnsure ? ' Opponents\u2019 first game: ' + x.oppUnsure + ' game' + (x.oppUnsure === 1 ? '' : 's') + ' marked Not sure.' : '') + '</p>';
+  }
+  function ofgHTML(sid, gid, g) {
+    const v = ofgOf(g);
+    return '<div class="ofg" data-osid="' + H.esc(sid) + '" data-ogid="' + H.esc(gid) + '"><span class="small ofglabel" id="ofgl-' + H.esc(gid) + '">Opponents\u2019 first game?</span><div class="seg ofgseg" role="group" aria-labelledby="ofgl-' + H.esc(gid) + '">' +
+      OFG.map(o => '<button type="button" data-ofg="' + o[0] + '" aria-pressed="' + (v === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
+  }
+  // form version: keeps the choice in the page until Save
+  function ofgFormHTML(v) {
+    return '<div class="ofg" id="pfofg" data-v="' + v + '"><span class="small ofglabel" id="pfofgl">Opponents\u2019 first game?</span><div class="seg ofgseg" role="group" aria-labelledby="pfofgl">' +
+      OFG.map(o => '<button type="button" data-fofg="' + o[0] + '" aria-pressed="' + (v === o[0]) + '">' + o[1] + '</button>').join('') + '</div></div>';
+  }
+  function bindOfg() {
+    H.app.querySelectorAll('.ofg[data-osid] [data-ofg]').forEach(b => b.onclick = () => {
+      const box = b.closest('.ofg'), x = load(), ss = x.sessions[box.dataset.osid]; if (!ss || ss.del) return;
+      const g = ss.games && ss.games[box.dataset.ogid]; if (!g) return;
+      if (ofgOf(g) === b.dataset.ofg && g.ofg) { }
+      g.ofg = { v: b.dataset.ofg, at: Date.now() }; ss.updated = Date.now(); save(x);
+      box.querySelectorAll('[data-ofg]').forEach(y => y.setAttribute('aria-pressed', String(y === b)));
+    });
+    H.app.querySelectorAll('#pfofg [data-fofg]').forEach(b => b.onclick = () => {
+      const box = b.closest('.ofg'); box.dataset.v = b.dataset.fofg;
+      box.querySelectorAll('[data-fofg]').forEach(y => y.setAttribute('aria-pressed', String(y === b)));
+    });
+  }
 
   // ---------- pages
   const fmtDay = s => { if (!s) return ''; const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -245,7 +332,7 @@
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
     const rows = list.map(rowHTML).join('');
     H.app.innerHTML = '<div class="card" id="histpage"><p><a href="#/" class="small">\u2190 Home</a></p><h1>\u{1F4D2} Play History</h1>' +
-      '<div class="histstats"><div><b>' + st.sessions + '</b><span>sessions</span></div><div><b>' + st.games + '</b><span>games</span></div><div><b>' + st.w + '</b><span>wins</span></div><div><b>' + (st.pct == null ? '\u2013' : st.pct + '%') + '</b><span>win %</span></div></div>' + top + '</div>' + rem +
+      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '</div>' + rem +
       '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || '<p class="muted">No games yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>') + '</div>' +
       '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
       '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
@@ -266,7 +353,7 @@
     const place = s.place ? '<span class="small muted"> \u00b7 ' + (s.ended ? 'finished ' : 'currently ') + '#' + s.place + (s.of ? ' of ' + s.of : '') + '</span>' : '';
     const games = gs.map(([id, g]) => '<div class="histgame' + (g.gone ? ' gone' : '') + '" data-gid="' + H.esc(id) + '"><div class="row"><span class="grow"><b>' + H.esc(g.round) + ' \u00b7 Court ' + H.esc(g.court) + '</b>' + (g.medal ? ' <span class="pill">' + H.esc(g.medal) + '</span>' : '') + '<br><span class="small">' +
       (g.kind === 'cutthroat' ? 'Cut-throat with ' + g.partner.map(H.esc).join(' &amp; ') : (g.partner.length ? 'with ' + g.partner.map(H.esc).join(' &amp; ') + ' ' : '') + 'vs ' + g.opp.map(H.esc).join(' &amp; ')) + '</span></span>' +
-      '<span class="histscore">' + (g.won === null ? '' : '<span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ') + H.esc(g.score) + '</span></div>' + (g.gone ? '<p class="small muted">This score was cleared in the session.</p>' : '') +
+      '<span class="histscore">' + (g.won === null ? '' : '<span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ') + H.esc(g.score) + '</span></div>' + (g.gone ? '<p class="small muted">This score was cleared in the session.</p>' : ofgHTML(sid, id, g)) +
       noteBox('hn-' + id, 'Note for ' + g.round + ', court ' + g.court, g.note, 'Note (e.g. windy, worked on drops)') + '</div>').join('');
     H.app.innerHTML = '<div class="card" id="histone"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>' + H.esc(s.name || 'Session') + '</h1>' +
       '<p>' + H.esc(fmtDay(s.date)) + ' \u00b7 as <b>' + H.esc(s.meName || '') + '</b><br><b class="histwl">' + (s.w || 0) + '\u2013' + (s.l || 0) + '</b>' + place + '</p>' +
@@ -283,6 +370,7 @@
         ss.updated = Date.now(); save(x); ta.classList.add('saved'); setTimeout(() => ta.classList.remove('saved'), 800);
       }, 400);
     });
+    bindOfg();
     H.$('#histdel').onclick = () => {
       if (!confirm('Delete \u201C' + (s.name || 'this session') + '\u201D from your Play History on this device? Its notes go too.')) return;
       const x = load(); x.sessions[sid] = { id: sid, del: Date.now() }; save(x); H.toast('Removed from your history.'); location.hash = '#/history';

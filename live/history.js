@@ -347,37 +347,6 @@
   function bindPickers(d) {
     const all = allNameChoices(d);
     let open = null; // { inp, box, items, act }
-    // PP-47: on focus, scroll so the field's label (Partner, Opponent 1, ...) sits just under the sticky header, then size the
-    // list to about 4 rows, or to the space left in the visible area (above the keyboard) if that is smaller.
-    const vv = window.visualViewport;
-    const headerH = () => { const h = document.querySelector('header.top'); if (!h) return 0; const cs = getComputedStyle(h); return (cs.position === 'sticky' || cs.position === 'fixed') ? h.getBoundingClientRect().height : 0; };
-    const labelOf = inp => { const w = inp.closest('.pkwrap'); return (w && w.previousElementSibling && w.previousElementSibling.tagName === 'LABEL') ? w.previousElementSibling : inp; };
-    let padBase = null;
-    const ensureRoom = () => {
-      const f = H.$('#histform'); if (!f) return;
-      if (padBase == null) padBase = parseFloat(getComputedStyle(f).paddingBottom) || 0;
-      const vis = vv ? vv.height : innerHeight;
-      f.style.paddingBottom = Math.round(padBase + vis) + 'px';
-    };
-    const clearRoom = () => { const f = H.$('#histform'); if (f && padBase != null) f.style.paddingBottom = ''; };
-    function sizeList(inp) {
-      const box = H.$('#' + inp.id + '-list'); if (!box || box.hidden) return;
-      const visTop = vv ? vv.offsetTop : 0, vis = vv ? vv.height : innerHeight;
-      const below = (visTop + vis) - box.getBoundingClientRect().top - 10;
-      const four = 4 * 49 + 6;
-      box.style.maxHeight = Math.max(2 * 49, Math.min(four, below)) + 'px';
-    }
-    function scrollToLabel(inp) {
-      ensureRoom();
-      const lab = labelOf(inp), visTop = vv ? vv.offsetTop : 0;
-      const want = headerH() + 8;
-      const dy = (lab.getBoundingClientRect().top - visTop) - want;
-      if (Math.abs(dy) > 2) window.scrollBy(0, dy);
-      sizeList(inp);
-    }
-    let scrollT = null, scrollInp = null;
-    const scheduleScroll = (inp, ms) => { scrollInp = inp; clearTimeout(scrollT); scrollT = setTimeout(() => { if (scrollInp && document.activeElement === scrollInp) scrollToLabel(scrollInp); }, ms); };
-    if (vv && !vv.__pk47) { vv.__pk47 = 1; vv.addEventListener('resize', () => { const a = document.activeElement; if (a && NAME_IDS.includes(a.id)) scheduleScroll(a, 150); }); }
     const close = () => { if (!open) return; open.box.hidden = true; open.inp.setAttribute('aria-expanded', 'false'); open.inp.removeAttribute('aria-activedescendant'); open = null; };
     const taken = me => new Set(NAME_IDS.filter(id => id !== me.id).map(id => { const e = H.$('#' + id); return e && !e.closest('[hidden]') ? cn(e.value).toLowerCase() : ''; }).filter(Boolean));
     function draw(inp) {
@@ -387,7 +356,7 @@
       let h = list.map((c, i) => '<div class="pkopt" role="option" id="' + inp.id + '-o' + i + '" data-name="' + H.esc(c.name) + '" aria-selected="false"><span>' + H.esc(c.name) + '</span>' + (c.saved ? ' <span class="pksv small muted">\u2605 Saved</span>' : '') + '</div>').join('');
       if (typed && !exact && !tk.has(typed.toLowerCase())) h += '<div class="pkopt pkuse" role="option" id="' + inp.id + '-use" data-name="' + H.esc(typed) + '" aria-selected="false"><span>Use \u201C' + H.esc(typed) + '\u201D</span> <span class="small muted">new name</span></div>';
       if (!h) h = '<div class="pkempty small muted">' + (all.length ? 'No matching names.' : 'No names saved on this device yet. Type a name to use it.') + '</div>';
-      box.innerHTML = h; open.items = [...box.querySelectorAll('.pkopt')]; open.act = -1; sizeList(inp);
+      box.innerHTML = h; open.items = [...box.querySelectorAll('.pkopt')]; open.act = -1;
       open.items.forEach(el => { el.onpointerdown = ev => ev.preventDefault(); el.onclick = () => pick(el.dataset.name); });
     }
     function pick(name) { if (!open) return; const inp = open.inp; inp.value = name; close(); inp.dispatchEvent(new Event('change')); }
@@ -399,9 +368,8 @@
     const mark = () => { if (!open) return; open.items.forEach((el, i) => { el.classList.toggle('act', i === open.act); el.setAttribute('aria-selected', String(i === open.act)); }); if (open.act >= 0) { open.inp.setAttribute('aria-activedescendant', open.items[open.act].id); open.items[open.act].scrollIntoView({ block: 'nearest' }); } };
     NAME_IDS.forEach(id => {
       const inp = H.$('#' + id); if (!inp) return;
-      inp.addEventListener('focus', () => { show(inp); scheduleScroll(inp, 60); scheduleScroll(inp, 450); });
-      inp.addEventListener('click', () => { show(inp); scheduleScroll(inp, 350); });
-      inp.addEventListener('blur', () => setTimeout(() => { const a = document.activeElement; if (!(a && NAME_IDS.includes(a.id))) clearRoom(); }, 200));
+      inp.addEventListener('focus', () => show(inp));
+      inp.addEventListener('click', () => show(inp));
       inp.addEventListener('input', () => show(inp));
       inp.addEventListener('keydown', e => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

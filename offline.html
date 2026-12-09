@@ -4532,10 +4532,77 @@ function bindJoinSession() {
   $('#joingo').onclick = goJoin;
   $('#joinurl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); goJoin(); } };
 }
+
+// ---------- PP-49: tabs on the /live/ main screen (Sessions, Leagues, Polls, History, Devices). Multi-phone build only; the one-device root site has no home screen.
+// Mapping: Sessions = the create-session card + this device's session list; Leagues = the Leagues card; Polls = the Find a time card;
+// History = the Play History card (including its empty-state Restore / Add a game); Devices = Your devices.
+// Routes: #/home/<tab>. #/ (bare) shows the last tab (localStorage pz-home-tab, default sessions) without adding a history entry.
+const HOME_TABS = [['sessions', 'Sessions'], ['leagues', 'Leagues'], ['polls', 'Polls'], ['history', 'History'], ['devices', 'Devices']];
+const TAB_ICON = {
+  sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14M3 12h18"/></svg>',
+  leagues: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M9 17h6v3H9z"/></svg>',
+  polls: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 13v3l2 1"/></svg>',
+  history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+  devices: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="12" height="9" rx="1"/><path d="M2 17h14"/><rect x="16" y="9" width="5" height="10" rx="1"/></svg>'
+};
+const TAB_KEY = 'pz-home-tab';
+const tabOk = t => HOME_TABS.some(x => x[0] === t);
+function hashTab() { const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); return m && tabOk(m[1]) ? m[1] : null; }
+function storedTab() { try { const t = localStorage.getItem(TAB_KEY); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
+function homeTabsBarHTML() {
+  return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
+}
+function homeTabsRest() {
+  const hist = window.PLHistory ? window.PLHistory.homeHTML() : '';
+  const polls = pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : '';
+  const leagues = leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : '';
+  const sync = syncOn() ? window.PLSync.homeHTML() : '';
+  const panel = (k, inner, empty) => '<div class="homepanel" data-panel="' + k + '" role="tabpanel" id="panel-' + k + '" aria-labelledby="tab-' + k + '" hidden>' + (inner || '<div class="card"><p class="muted">' + empty + '</p></div>') + '</div>';
+  return panel('leagues', leagues, 'Leagues are not available right now.') + panel('polls', polls, 'Polls are not available right now.') + panel('history', hist, 'Play History is not available right now.') + panel('devices', sync, 'Device linking is not available right now.') + homeTabsBarHTML();
+}
+function applyHomeTab() {
+  const fromHash = hashTab();
+  const t = fromHash || storedTab();
+  if (fromHash) { try { localStorage.setItem(TAB_KEY, fromHash); } catch (e) { } }
+  document.querySelectorAll('.homepanel').forEach(pn => { pn.hidden = pn.dataset.panel !== t; });
+  document.querySelectorAll('.hometab').forEach(b => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+  document.body.classList.add('hometabbed');
+}
+function bindHomeTabs() {
+  const bars = [...document.querySelectorAll('.hometabs')];
+  bars.forEach(bar => {
+    const tabs = [...bar.querySelectorAll('.hometab')];
+    tabs.forEach((b, i) => {
+      b.onclick = () => goTab(b.dataset.tab);
+      b.onkeydown = e => {
+        let j = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') j = (i + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') j = (i - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = tabs.length - 1;
+        if (j == null) return;
+        e.preventDefault(); goTab(tabs[j].dataset.tab); const nb = document.querySelector('.hometabs:not(.bottom) .hometab[data-tab="' + tabs[j].dataset.tab + '"]') || tabs[j]; nb.focus();
+      };
+    });
+  });
+}
+function goTab(t) {
+  if (!tabOk(t)) return;
+  try { localStorage.setItem(TAB_KEY, t); } catch (e) { }
+  if (location.hash !== '#/home/' + t) history.pushState(null, '', '#/home/' + t);
+  applyHomeTab();
+  window.scrollTo(0, 0);
+}
+function homeTabKeyboard() {
+  const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|button|submit|file)$/.test(a.type || '')); };
+  const upd = () => document.body.classList.toggle('kbopen', typing());
+  document.addEventListener('focusin', () => setTimeout(upd, 0));
+  document.addEventListener('focusout', () => setTimeout(upd, 50));
+}
+if (REMOTE) homeTabKeyboard();
 function renderHome() {
   const mine = LS.get('pz-mine', []);
   $('#sessname').textContent = '';
-  app.innerHTML = `<div class="card"><h1>🏓 Pickleball Zero</h1><p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
+  app.innerHTML = (REMOTE ? '<div class="homepanel" data-panel="sessions" role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions">' : '') + `<div class="card"><h1>🏓 Pickleball Zero</h1><p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
   <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
   <div class="row gametype" id="newgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-newgt="doubles" aria-pressed="true">Doubles</button><button type="button" data-newgt="singles" aria-pressed="false">Singles</button></div><span class="small muted">Pick the format after creating.</span></div>
   <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
@@ -4543,12 +4610,13 @@ function renderHome() {
   ${REMOTE ? `<div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>` : ''}
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
   <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices, an encrypted copy of what you organize that only your linked devices can read), and you can remove them anytime.</p></div>
-  ${homeListHTML()}${REMOTE && window.PLHistory ? window.PLHistory.homeHTML() : ''}${pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : ''}${leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : ''}${syncOn() ? window.PLSync.homeHTML() : ''}`;
+  ${homeListHTML()}${REMOTE ? '</div>' : ''}${REMOTE ? homeTabsRest() : ''}`;
   bindMineList();
   if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
+  if (REMOTE) { bindHomeTabs(); applyHomeTab(); }
   bindJoinSession();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };
@@ -4601,6 +4669,7 @@ function boot() {
   if (leaguesOn() && window.PLLeagueUI.matchWith(leagueHelpers())) { route = { view: 'league' }; window.PLLeagueUI.boot(leagueHelpers()); return; }
   if (pollsOn() && window.PLPollUI.matchWith(pollHelpers())) { route = { view: 'poll' }; window.PLPollUI.boot(pollHelpers()); return; }
   if (REMOTE && window.PLHistory && window.PLHistory.isRoute()) { route = { view: 'history' }; $('#sessname').textContent = ''; document.title = 'Play History · Pickleball Zero'; window.PLHistory.render(); return; }
+  document.body.classList.remove('hometabbed');
   if (route.view === 'home') { renderHome(); return; }
   KEY = route.key;
   if (route.view === 'admin' && !KEY) { app.innerHTML = `<div class="card"><h1>Organizer key missing</h1><p>Open the full organizer link (it ends in <code>?key=…</code>). <a href="${sl(route.id)}">Spectator view</a></p></div>`; return; }
@@ -4628,6 +4697,7 @@ function bootLoad() {
     if (notes && notes.length) showImportNotes(notes);
   });
 }
+window.addEventListener('popstate', () => { if (route && route.view === 'home' && document.getElementById('hometabs')) applyHomeTab(); });
 if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
 // "Stay in sync" (multi-phone build only): organizer lists follow the organizer across linked devices.
 function syncOn() { return REMOTE && !!window.PLSync && !!(window.crypto && crypto.subtle); }

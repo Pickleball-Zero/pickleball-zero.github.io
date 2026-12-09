@@ -458,3 +458,5 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 .stchart .ref{stroke:var(--line);stroke-dasharray:4 3}
 .stchart text{fill:var(--muted);font-size:10px}
 .stnote{font-size:13px}
+/* PP-51: History tab shows the full Play History page; its buttons are large tap targets on wide screens too */
+#panel-history .btn.sm{min-height:44px}

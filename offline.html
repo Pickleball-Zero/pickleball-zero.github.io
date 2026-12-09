@@ -469,6 +469,8 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 .stchart .ref{stroke:var(--line);stroke-dasharray:4 3}
 .stchart text{fill:var(--muted);font-size:10px}
 .stnote{font-size:13px}
+/* PP-51: History tab shows the full Play History page; its buttons are large tap targets on wide screens too */
+#panel-history .btn.sm{min-height:44px}
 
 </style>
 </head>
@@ -4571,7 +4573,7 @@ const TAB_ICON = {
 };
 const TAB_KEY = 'pz-home-tab';
 const tabOk = t => HOME_TABS.some(x => x[0] === t);
-function hashTab() { const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); return m && tabOk(m[1]) ? m[1] : null; }
+function hashTab() { if (/^#\/history(\/restore)?\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); return m && tabOk(m[1]) ? m[1] : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
 function storedTab() { try { const t = localStorage.getItem(TAB_KEY); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
 function homeTabsBarHTML() {
   return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
@@ -4641,6 +4643,7 @@ function renderHome() {
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
   if (REMOTE && mine.length) refreshMineList();
   if (REMOTE) { bindHomeTabs(); applyHomeTab(); }
+  if (REMOTE && window.PLHistory && window.PLHistory.bindHome) window.PLHistory.bindHome();
   bindJoinSession();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
   const fi = $('#csvfile'); if (fi) fi.onchange = () => { if (fi.files && fi.files[0]) importCsvFile(fi.files[0]).finally(() => { fi.value = ''; }); };

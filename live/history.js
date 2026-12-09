@@ -143,11 +143,11 @@
   const sideText = a => a.map(H.esc).join(' &amp; ');
   function renderForm(editId) {
     const d = load(), old = editId ? d.sessions[editId] : null;
-    if (editId && !isPickup(old)) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/history">Back</a></p></div>'; return; }
+    if (editId && !isPickup(old)) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/home/history">Back</a></p></div>'; return; }
     const og = old ? old.games.g : null, E = window.PLEngine;
     let kind = og ? (og.kind === 'singles' ? 'singles' : 'doubles') : 'doubles', w = null, typedMode = false, to = (og && og.to) || 11;
     const nameIn = (id, label, val) => '<label for="' + id + '"><b>' + label + '</b></label><div class="pkwrap"><input id="' + id + '" type="text" maxlength="40" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" placeholder="Pick or type a player" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + id + '-list" value="' + H.esc(val || '') + '"><div class="pklist" id="' + id + '-list" role="listbox" aria-label="' + label + ' choices" hidden></div></div>';
-    H.app.innerHTML = '<div class="card" id="histform"><p><a href="#/history' + (old ? '/' + H.esc(editId) : '') + '" class="small">\u2190 ' + (old ? 'Back' : 'Play History') + '</a></p><h1>' + (old ? 'Edit game' : 'Add a game') + '</h1>' +
+    H.app.innerHTML = '<div class="card" id="histform"><p><a href="' + (old ? '#/history/' + H.esc(editId) : '#/home/history') + '" class="small">\u2190 ' + (old ? 'Back' : 'Play History') + '</a></p><h1>' + (old ? 'Edit game' : 'Add a game') + '</h1>' +
       '<p class="small muted">A game you played outside a session. Saved only on this device, tagged \u201CPickup game\u201D, and counted in your totals.</p>' +
       '<label for="pfwhen"><b>Date and time</b></label><input id="pfwhen" type="datetime-local" value="' + H.esc(old ? old.date + 'T' + (old.time || '12:00') : nowLocal()) + '">' +
       '<div class="row" style="margin-top:12px"><b>Format</b><div class="seg" role="group" aria-label="Format"><button type="button" data-pfk="doubles" aria-pressed="' + (kind === 'doubles') + '">Doubles</button><button type="button" data-pfk="singles" aria-pressed="' + (kind === 'singles') + '">Singles</button></div></div>' +
@@ -161,7 +161,7 @@
       '<div id="pftyped" class="scorer" hidden><div class="side"><div class="nm">Our score</div><input id="pfs0" type="number" inputmode="numeric" min="0" max="99" aria-label="Our score"></div><div class="side"><div class="nm">Their score</div><input id="pfs1" type="number" inputmode="numeric" min="0" max="99" aria-label="Their score"></div></div>' +
       ofgFormHTML(og ? ofgOf(og) : 'unsure') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
       '<p class="small err" id="pferr" role="alert" hidden></p>' +
-      '<div class="row" style="margin-top:12px"><button type="button" class="btn" id="pfsave">' + (old ? 'Save changes' : 'Save game') + '</button><a class="btn sec" href="#/history' + (old ? '/' + H.esc(editId) : '') + '">Cancel</a>' + (old ? '<button type="button" class="btn bad sm" id="pfdel">Delete game</button>' : '') + '</div></div>';
+      '<div class="row" style="margin-top:12px"><button type="button" class="btn" id="pfsave">' + (old ? 'Save changes' : 'Save game') + '</button><a class="btn sec" href="' + (old ? '#/history/' + H.esc(editId) : '#/home/history') + '">Cancel</a>' + (old ? '<button type="button" class="btn bad sm" id="pfdel">Delete game</button>' : '') + '</div></div>';
     const $ = s => H.$(s), tsel = $('#pfto'), wsel = $('#pfwin'), lsel = $('#pfl'), conf = $('#pfconf'), typed = $('#pftyped'), tbtn = $('#pftype'), pick = $('#pfpick'), who = $('#pfwho'), i0 = $('#pfs0'), i1 = $('#pfs1'), err = $('#pferr');
     const st = () => ({ gameTo: +tsel.value || 11, winBy: 2 });
     const fillWin = keep => { const g = st().gameTo, hi = Math.min(99, g + 15), cur = keep != null ? keep : (+wsel.value || g); wsel.innerHTML = ''; for (let v = g; v <= hi; v++) wsel.add(new Option(String(v), String(v))); wsel.value = String(Math.max(g, Math.min(hi, cur))); };
@@ -216,11 +216,11 @@
   }
   function deletePickup(id) {
     if (!confirm('Delete this pickup game from your Play History on this device?')) return;
-    const x = load(); x.sessions[id] = { id, del: Date.now() }; save(x); H.toast('Game deleted.'); location.hash = '#/history';
+    const x = load(); x.sessions[id] = { id, del: Date.now() }; save(x); H.toast('Game deleted.'); location.hash = '#/home/history';
   }
   function renderPickup(s) {
     const g = s.games.g, side = g.kind === 'singles' ? 'vs ' + sideText(g.opp) : 'with ' + sideText(g.partner) + ' vs ' + sideText(g.opp);
-    H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>Pickup game</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
+    H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1>Pickup game</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
       '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' +
       ofgHTML(s.id, 'g', g) + (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
       '<div class="row"><a class="btn sec" id="pkedit" href="#/history/' + H.esc(s.id) + '/edit">Edit</a><button class="btn bad sm" id="pkdel" type="button">Delete game</button></div>' +
@@ -496,7 +496,7 @@
     el.innerHTML = '<span class="undomsg"></span><button type="button" class="btn sm" id="undobtn">Undo</button>';
     el.querySelector('.undomsg').textContent = msg; el.hidden = false; clearTimeout(undoT);
     undoT = setTimeout(() => { el.hidden = true; }, 12000);
-    el.querySelector('#undobtn').onclick = () => { el.hidden = true; clearTimeout(undoT); undoTo(beforeStr); H.toast('Undone.'); if (isRoute()) render(); };
+    el.querySelector('#undobtn').onclick = () => { el.hidden = true; clearTimeout(undoT); undoTo(beforeStr); H.toast('Undone.'); if (isRoute() || inTab()) render(); };
   }
   function change(msg, fn) {
     const d = load(), before = JSON.stringify(d); const r = fn(d); if (r === false) return false;
@@ -521,7 +521,7 @@
       (svOpen === nm ? '<div class="mned" data-sved="' + H.esc(nm) + '"><label for="svnew2"><b>New name</b></label><input id="svnew2" type="text" maxlength="40" autocomplete="off" autocapitalize="words" value="' + H.esc(nm) + '">' +
         (cnt.has(nm.toLowerCase()) ? '<label class="mncheck"><input type="checkbox" id="svalso" checked> Also rename in my history (' + cnt.get(nm.toLowerCase()) + ' games)</label>' : '') +
         '<p class="small err" id="sverr2" role="alert" hidden></p><div class="row"><button type="button" class="btn mnbtn" id="svsave">Save</button><button type="button" class="btn sec mnbtn" id="svcancel">Cancel</button></div></div>' : '') + '</li>';
-    H.app.innerHTML = '<div class="card" id="namespage"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>Manage names</h1>' +
+    H.app.innerHTML = '<div class="card" id="namespage"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1>Manage names</h1>' +
       '<p class="small muted">The partners and opponents in your Play History on this device. A rename or merge changes every game, session and pickup alike, and is kept in your export and backup. Your own played-as name is never listed or changed here. Nobody else\u2019s data changes.</p></div>' +
       '<div class="card" id="savedcard"><h2>Saved players</h2><p class="small muted">Add the people you play with ahead of time. They show first when you pick a name for a pickup game.</p>' +
       '<div class="mnadd"><input id="svnew" type="text" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Add a name" aria-label="Add a saved player"><button type="button" class="btn mnbtn" id="svadd">Add</button></div><p class="small err" id="sverr" role="alert" hidden></p>' +
@@ -703,7 +703,7 @@
   }
   function statsHTML(d) {
     const a = analytics(d), I = insights(a);
-    const hdr = '<div class="card" id="statshead"><p><a href="#/history" class="small" id="statsback">\u2190 Play History</a></p><h1>\u{1F4CA} Stats</h1>' +
+    const hdr = '<div class="card" id="statshead"><p><a href="#/home/history" class="small" id="statsback">\u2190 Play History</a></p><h1>\u{1F4CA} Stats</h1>' +
       (a.n ? '<p class="small muted" id="statsbase">Based on ' + a.n + ' game' + (a.n === 1 ? '' : 's') + ' with a result (' + a.sessionGames + ' from sessions, ' + a.pickupGames + ' pickup): ' + a.w + DASH + a.l + ', ' + a.pct + '%. Names you merged in Manage names count as one player, and your own name is left out. Small samples can mislead, so partners and opponents need ' + SK.min + '+ games.</p>' : '<p id="statsempty">' + NOT + '. Play a session or log a pickup game and your stats show up here.</p>') + '</div>';
     if (!a.n) return hdr;
     const P = a.partners, hd6 = ['Partner', 'Games', 'W' + DASH + 'L', 'Win %', 'Lift', 'Margin'];
@@ -738,14 +738,37 @@
     document.title = 'Stats \u00b7 Play History \u00b7 Pickleball Zero';
     H.app.innerHTML = statsHTML(load());
   }
-  const isRoute = () => /^#\/history(\/(add|names|stats|restore|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
-  function homeHTML() {
-    const d = load(), list = live(d);
-    if (!list.length) return '<div class="card histhome" id="histhome"><div class="row"><span class="grow"><b>\u{1F4D2} Play History</b><br><span class="small muted" id="histempty">No games on this device yet.</span></span></div>' +
-      '<div class="row hhacts"><a class="btn sm" href="#/history/restore" id="histrestore">Restore from backup code</a><a class="btn sec sm" href="#/history/add" id="histadd2">Add a game</a></div></div>';
-    const st = stats(list);
-    return '<div class="card histhome" id="histhome"><div class="row"><span class="grow"><b>\u{1F4D2} Play History</b><br><span class="small muted">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup' : '') + ' \u00b7 ' + st.w + '\u2013' + st.l + (showReminder(d) ? ' \u00b7 time for a backup' : '') + '</span></span><a class="btn sec sm" href="#/history" id="histopen">Open</a></div></div>';
+  const isRoute = () => /^#\/history\/(add|names|stats|[a-f0-9]{16,32}(\/edit)?)$/.test(location.hash);
+  // PP-51: the History tab of the main screen shows the full Play History page (no separate "Open" step).
+  function homeHTML() { return listHTML(); }
+  // true when the list is shown inside the History tab panel (main screen)
+  const inTab = () => !!document.getElementById('panel-history');
+  const wantRestore = () => location.hash === '#/history/restore';
+  function listHTML() {
+    const d = load(), list = sorted(d), st = stats(list);
+    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file and keep it somewhere safe.</p><div class="row"><button class="btn sm" id="histexp2" type="button">Export now</button><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
+    const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
+    const rows = list.map(rowHTML).join('');
+    const empty = '<p class="muted" id="histempty">No games on this device yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>' +
+      '<div class="row hhacts"><a class="btn sec sm" href="#/history/restore" id="histrestore">Restore from backup code</a></div>';
+    return '<div class="card" id="histpage"><h1>\u{1F4D2} Play History</h1>' +
+      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a></div></div>' + rem +
+      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || empty) + '</div>' +
+      '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
+      '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
   }
+  function bindList(restore) {
+    H.$('#histadd').onclick = () => { location.hash = '#/history/add'; };
+    H.$('#histexp').onclick = exportFile; const e2 = H.$('#histexp2'); if (e2) e2.onclick = exportFile;
+    const later = H.$('#histlater'); if (later) later.onclick = () => { const x = load(); x.remindBase = pendingBackup(x); save(x); render(); };
+    const fi = H.$('#histfile'); fi.onchange = () => { if (fi.files && fi.files[0]) importFile(fi.files[0]).finally(() => { fi.value = ''; }); };
+    if (restore) { const dt = H.$('#hbrestore'), inp = H.$('#hbcode'); if (dt) { dt.open = true; dt.scrollIntoView({ block: 'center' }); if (inp) inp.focus({ preventScroll: true }); } }
+    bindBk(); const c = cfg(); if (c && !c.gone && !bkBusy && Date.now() - (c.at || 0) > 30000) bkSchedule(300);
+  }
+  // Called by the main screen after it has drawn the tabs: binds the list inside the History tab.
+  function bindHome() { if (inTab()) bindList(wantRestore()); }
+  // Redraws the list in the History tab in place. Does nothing when the tab panel is not on screen.
+  function refreshTab() { const pn = document.getElementById('panel-history'); if (!pn) return; pn.innerHTML = listHTML(); bindList(wantRestore()); }
   function render() {
     if (location.hash === '#/history/add') return renderForm(null);
     if (location.hash === '#/history/names') return renderNames();
@@ -754,21 +777,7 @@
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
     if (m) return renderOne(m[1]);
-    const d = load(), list = sorted(d), st = stats(list), wantRestore = location.hash === '#/history/restore';
-    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file and keep it somewhere safe.</p><div class="row"><button class="btn sm" id="histexp2" type="button">Export now</button><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
-    const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
-    const rows = list.map(rowHTML).join('');
-    H.app.innerHTML = '<div class="card" id="histpage"><p><a href="#/" class="small">\u2190 Home</a></p><h1>\u{1F4D2} Play History</h1>' +
-      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a></div></div>' + rem +
-      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || '<p class="muted">No games yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>') + '</div>' +
-      '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
-      '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
-    H.$('#histadd').onclick = () => { location.hash = '#/history/add'; };
-    H.$('#histexp').onclick = exportFile; const e2 = H.$('#histexp2'); if (e2) e2.onclick = exportFile;
-    const later = H.$('#histlater'); if (later) later.onclick = () => { const x = load(); x.remindBase = pendingBackup(x); save(x); render(); };
-    const fi = H.$('#histfile'); fi.onchange = () => { if (fi.files && fi.files[0]) importFile(fi.files[0]).finally(() => { fi.value = ''; }); };
-    if (wantRestore) { const dt = H.$('#hbrestore'), inp = H.$('#hbcode'); if (dt) { dt.open = true; dt.scrollIntoView({ block: 'center' }); if (inp) inp.focus({ preventScroll: true }); } }
-    bindBk(); const c = cfg(); if (c && !c.gone && !bkBusy && Date.now() - (c.at || 0) > 30000) bkSchedule(300);
+    refreshTab();
   }
   function noteBox(id, label, note, ph) {
     return '<textarea class="histnote" id="' + id + '" rows="2" maxlength="1000" placeholder="' + H.esc(ph) + '" aria-label="' + H.esc(label) + '">' + H.esc((note && note.t) || '') + '</textarea>';
@@ -776,14 +785,14 @@
   function renderOne(sid) {
     const d = load(), s = d.sessions[sid];
     if (isPickup(s)) return renderPickup(s);
-    if (!s || s.del) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/history">Back</a></p></div>'; return; }
+    if (!s || s.del) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/home/history">Back</a></p></div>'; return; }
     const gs = Object.entries(s.games || {}).sort((a, b) => (a[1].rn || 0) - (b[1].rn || 0) || String(a[1].court).localeCompare(String(b[1].court)));
     const place = s.place ? '<span class="small muted"> \u00b7 ' + (s.ended ? 'finished ' : 'currently ') + '#' + s.place + (s.of ? ' of ' + s.of : '') + '</span>' : '';
     const games = gs.map(([id, g]) => '<div class="histgame' + (g.gone ? ' gone' : '') + '" data-gid="' + H.esc(id) + '"><div class="row"><span class="grow"><b>' + H.esc(g.round) + ' \u00b7 Court ' + H.esc(g.court) + '</b>' + (g.medal ? ' <span class="pill">' + H.esc(g.medal) + '</span>' : '') + '<br><span class="small">' +
       (g.kind === 'cutthroat' ? 'Cut-throat with ' + g.partner.map(H.esc).join(' &amp; ') : (g.partner.length ? 'with ' + g.partner.map(H.esc).join(' &amp; ') + ' ' : '') + 'vs ' + g.opp.map(H.esc).join(' &amp; ')) + '</span></span>' +
       '<span class="histscore">' + (g.won === null ? '' : '<span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ') + H.esc(g.score) + '</span></div>' + (g.gone ? '<p class="small muted">This score was cleared in the session.</p>' : ofgHTML(sid, id, g)) +
       noteBox('hn-' + id, 'Note for ' + g.round + ', court ' + g.court, g.note, 'Note (e.g. windy, worked on drops)') + '</div>').join('');
-    H.app.innerHTML = '<div class="card" id="histone"><p><a href="#/history" class="small">\u2190 Play History</a></p><h1>' + H.esc(s.name || 'Session') + '</h1>' +
+    H.app.innerHTML = '<div class="card" id="histone"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1>' + H.esc(s.name || 'Session') + '</h1>' +
       '<p>' + H.esc(fmtDay(s.date)) + ' \u00b7 as <b>' + H.esc(s.meName || '') + '</b><br><b class="histwl">' + (s.w || 0) + '\u2013' + (s.l || 0) + '</b>' + place + '</p>' +
       noteBox('hn-session', 'Session note', s.note, 'Session note (e.g. focused on drop game)') + '</div>' +
       '<div class="card" id="histgames">' + (games || '<p class="muted">No finished games.</p>') + '</div>' +
@@ -801,14 +810,14 @@
     bindOfg();
     H.$('#histdel').onclick = () => {
       if (!confirm('Delete \u201C' + (s.name || 'this session') + '\u201D from your Play History on this device? Its notes go too.')) return;
-      const x = load(); x.sessions[sid] = { id: sid, del: Date.now() }; save(x); H.toast('Removed from your history.'); location.hash = '#/history';
+      const x = load(); x.sessions[sid] = { id: sid, del: Date.now() }; save(x); H.toast('Removed from your history.'); location.hash = '#/home/history';
     };
   }
   function exportFile() {
     const d = load(); const out = Object.assign({ app: 'pickleball-zero-history', v: 1, exported: Date.now(), sessions: d.sessions }, namesOut(d));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
     a.download = 'play-history-' + todayStr() + '.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    d.lastExport = Date.now(); d.remindBase = 0; save(d); H.toast('History exported. Keep the file somewhere safe.', 4000); if (isRoute()) render();
+    d.lastExport = Date.now(); d.remindBase = 0; save(d); H.toast('History exported. Keep the file somewhere safe.', 4000); if (isRoute() || inTab()) render();
   }
   async function importFile(f) {
     try {
@@ -818,7 +827,7 @@
       const d = load(); const r = mergeAll(d, j); save(d);
       H.toast(r.added || r.merged ? 'Imported: ' + r.added + ' new, ' + r.merged + ' updated.' : 'Nothing new in that file.', 4000);
     } catch (e) { H.toast((e && e.message && !/JSON/.test(e.message) ? e.message : 'Could not read that file.'), 5000); }
-    if (isRoute()) render();
+    if (isRoute() || inTab()) render();
   }
 
   // ---------- online copy behind a backup code (migration 023). The code never leaves this device: HKDF over it gives
@@ -872,7 +881,8 @@
     } catch (e) { const c = cfg(); if (c && c.c === c0.c) setCfg(Object.assign(c, { err: errText(e) })); }
     finally {
       bkBusy = false;
-      if (isRoute() && !typing() && !/\/(add|edit)$/.test(location.hash)) { if (changed || !/^#\/history\//.test(location.hash)) render(); } else bkStatus();
+      document.querySelectorAll('#hbsync').forEach(b => { b.disabled = false; });
+      if ((isRoute() || inTab()) && !typing() && !/\/(add|edit)$/.test(location.hash)) { if (changed) render(); else bkStatus(); } else bkStatus();
       if (bkAgain) { bkAgain = false; bkSchedule(1500); }
     }
   }
@@ -956,5 +966,5 @@
     if (bkOn()) bkSchedule(1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkSchedule(800); });
   }
-  window.PLHistory = { init, record, render, isRoute, homeHTML, load, save, mergeAll, stats, bkSync, normCode, analytics };
+  window.PLHistory = { init, record, render, isRoute, homeHTML, bindHome, load, save, mergeAll, stats, bkSync, normCode, analytics };
 })();

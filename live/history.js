@@ -269,6 +269,7 @@
         if (!a.s.pickup && a.s.id === b.s.id) return roundOrder([a.id, a.g], [b.id, b.g]);
         return (a.s.added || 0) - (b.s.added || 0) || String(a.s.id).localeCompare(String(b.s.id));
       });
+      day.forEach((x, i) => { x.ord = i; });
       const e = day[0]; if (e.s.pickup) e.first = true;
     });
     return all.filter(x => x.g.won !== null);
@@ -542,7 +543,202 @@
 
   // ---------- pages
   const fmtDay = s => { if (!s) return ''; const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
-  const isRoute = () => /^#\/history(\/(add|names|restore|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
+  // ---------- Stats page (#/history/stats): worked out on the fly from the games already on this device; nothing is stored or sent.
+  // Cutoffs: partners and opponents 5+ games (3-4 shown greyed as "early", under 3 hidden); adjusted win % = (wins + 5 x overall win rate) / (games + 5);
+  // lift = win % with them minus overall win %; trend = last min(10, half) games vs the earlier ones, steady inside 15 points;
+  // rolling window 10 games; close = a single game decided by 2 points or fewer, wide = 5 or more; time of day and day of week need 10+ games;
+  // doubles/singles and session/pickup need 5+; a comparison is only called out when the groups are 10+ points apart.
+  const SK = { k: 5, min: 5, early: 3, win: 10, td: 15, close: 2, wide: 5, when: 10, kind: 5, gap: 10 };
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // points ahead (+) or behind (-) from your side; a best-of series averages the points per game
+  function marginOf(score) {
+    const s = String(score == null ? '' : score), par = s.match(/\(([^)]*)\)/);
+    if (par) { const gs = par[1].split(',').map(x => x.trim().match(/^(\d+)\D+(\d+)$/)).filter(Boolean); return gs.length ? { m: gs.reduce((t, x) => t + (+x[1] - +x[2]), 0) / gs.length, single: false } : null; }
+    const m = s.match(/^\s*(\d+)\D+(\d+)\s*$/); return m ? { m: +m[1] - +m[2], single: true } : null;
+  }
+  const rr = a => { const w = a.filter(x => x.won).length; return { n: a.length, w, l: a.length - w, f: a.length ? w / a.length : null }; };
+  const pc = f => (f == null ? null : Math.round(f * 100));
+  function analytics(d) {
+    const mine = myNames(d), all = classify(live(d));
+    all.sort((a, b) => (a.s.date || '').localeCompare(b.s.date || '') || (a.ord || 0) - (b.ord || 0));
+    const posOf = new Map(), bySess = {};
+    all.forEach(x => { if (!x.s.pickup) (bySess[x.s.id] = bySess[x.s.id] || []).push(x); });
+    Object.values(bySess).forEach(arr => arr.slice().sort((a, b) => roundOrder([a.id, a.g], [b.id, b.g])).forEach((x, i) => posOf.set(x, i + 1)));
+    const cleanN = (n, t) => { if (n == null) return null; if (mine.has(String(n).toLowerCase())) return null; const y = String(resolveAlias(d, n, t)).trim(); return (!y || y === '?' || mine.has(y.toLowerCase())) ? null : y; };
+    const sp = {};
+    const recs0 = all.map(x => {
+      const t = x.s.updated || x.s.added || 0, p = (x.g.partner || []).map(n => cleanN(n, t)), o = (x.g.opp || []).map(n => cleanN(n, t));
+      p.concat(o).forEach(n => { if (n) { const k = n.toLowerCase(); sp[k] = sp[k] || {}; sp[k][n] = (sp[k][n] || 0) + 1; } });
+      return { x, p, o };
+    });
+    const canon = n => { const e = Object.entries(sp[n.toLowerCase()] || {}); return e.length ? e.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0] : n; };
+    const recs = recs0.map(({ x, p, o }) => {
+      const mg = marginOf(x.g.score), opps = [...new Map(o.filter(Boolean).map(n => [n.toLowerCase(), canon(n)])).values()];
+      const partner = x.g.kind === 'doubles' && (x.g.partner || []).length === 1 && p[0] ? canon(p[0]) : null;
+      const pair = (x.g.opp || []).length === 2 && opps.length === 2 ? opps.slice().sort((a, b) => a.localeCompare(b)) : null;
+      return { won: !!x.g.won, kind: x.g.kind === 'singles' ? 'singles' : 'doubles', pickup: !!x.s.pickup, date: x.s.date || '', t: x.t, partner, opps, pair, m: mg ? mg.m : null, single: !!(mg && mg.single), pos: x.s.pickup ? (x.ord || 0) + 1 : posOf.get(x) };
+    });
+    const tot = rr(recs), p = tot.f;
+    const row = (name, arr) => { const t = rr(arr), ms = arr.filter(r => r.m != null); return { name, n: t.n, w: t.w, l: t.l, pct: pc(t.f), lift: Math.round((t.f - p) * 100), adj: (t.w + SK.k * p) / (t.n + SK.k), adjPct: Math.round((t.w + SK.k * p) / (t.n + SK.k) * 100), margin: ms.length ? ms.reduce((s, r) => s + r.m, 0) / ms.length : null, arr }; };
+    const groups = keyFn => { const m = new Map(); recs.forEach(r => keyFn(r).forEach(([key, name]) => { if (!m.has(key)) m.set(key, { name, arr: [] }); m.get(key).arr.push(r); })); return [...m.values()].map(g => row(g.name, g.arr)); };
+    const byAdj = (a, b) => b.adj - a.adj || b.n - a.n || a.name.localeCompare(b.name);
+    const byN = (a, b) => b.n - a.n || b.adj - a.adj || a.name.localeCompare(b.name);
+    // partners
+    const pr = groups(r => (r.partner ? [[r.partner.toLowerCase(), r.partner]] : []));
+    const main = pr.filter(r => r.n >= SK.min).sort(byAdj), early = pr.filter(r => r.n >= SK.early && r.n < SK.min).sort(byN);
+    const trends = main.map(r => {
+      const k = Math.min(10, Math.floor(r.n / 2)), rec = rr(r.arr.slice(-k)), ear = rr(r.arr.slice(0, r.n - k)), diff = Math.round((rec.f - ear.f) * 100);
+      return { name: r.name, k, e: r.n - k, rec, ear, diff, dir: (rec.f - ear.f) * 100 >= SK.td ? 'up' : (rec.f - ear.f) * 100 <= -SK.td ? 'down' : 'steady' };
+    });
+    // opponents
+    const oi = groups(r => r.opps.map(n => [n.toLowerCase(), n])).filter(r => r.n >= SK.min);
+    const op = groups(r => (r.pair ? [[r.pair.map(n => n.toLowerCase()).join('|'), r.pair.join(' & ')]] : [])).filter(r => r.n >= SK.min);
+    const faced = oi.slice().sort(byN), pairs = op.slice().sort(byN);
+    const tcand = oi.map(r => Object.assign({ type: 'player' }, r)).concat(op.map(r => Object.assign({ type: 'pair' }, r))).filter(r => r.adj < p);
+    // a player whose games are exactly a listed pair's games is left out (the pair already says it)
+    const toughest = tcand.filter(r => !(r.type === 'player' && tcand.some(q => q.type === 'pair' && q.n === r.n && q.name.split(' & ').includes(r.name)))).sort((a, b) => a.adj - b.adj || b.n - a.n || a.name.localeCompare(b.name)).slice(0, 3);
+    // form
+    const roll = [], rollM = [];
+    for (let i = SK.win - 1; i < recs.length; i++) { const w = recs.slice(i - SK.win + 1, i + 1), ms = w.filter(r => r.m != null); roll.push(rr(w).f * 100); rollM.push(ms.length ? ms.reduce((s, r) => s + r.m, 0) / ms.length : null); }
+    let run = 0, best = 0; recs.forEach(r => { if (r.won) { run++; if (run > best) best = run; } else run = 0; });
+    let cur = null; if (recs.length) { const lw = recs[recs.length - 1].won; let i = recs.length - 1, c = 0; while (i >= 0 && recs[i].won === lw) { c++; i--; } cur = { won: lw, n: c }; }
+    const lastWin = recs.length >= SK.win ? rr(recs.slice(-SK.win)) : null;
+    // close games and game order
+    const sg = recs.filter(r => r.single && r.m != null);
+    const closeR = rr(sg.filter(r => Math.abs(r.m) <= SK.close));
+    const close = { close: closeR, pct: pc(closeR.f), mid: sg.filter(r => Math.abs(r.m) > SK.close && Math.abs(r.m) < SK.wide).length, wideW: sg.filter(r => r.won && r.m >= SK.wide).length, wideL: sg.filter(r => !r.won && r.m <= -SK.wide).length, series: recs.filter(r => r.m != null && !r.single).length, noScore: recs.filter(r => r.m == null).length };
+    const ob = (id, label, f) => { const t = rr(recs.filter(f)); return { id, label, n: t.n, w: t.w, l: t.l, pct: pc(t.f), show: t.n >= SK.min }; };
+    const order = [ob('g1', 'Game 1', r => r.pos === 1), ob('g23', 'Games 2\u20133', r => r.pos >= 2 && r.pos <= 3), ob('g4', 'Game 4+', r => r.pos >= 4)];
+    // when and how
+    const hr = r => (/^\d{2}:\d{2}$/.test(r.t || '') ? +r.t.slice(0, 2) : null);
+    const wb = (id, label, f, min) => { const t = rr(recs.filter(f)); return { id, label, n: t.n, w: t.w, l: t.l, pct: pc(t.f), show: t.n >= min }; };
+    const dow = r => { const m = String(r.date).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(+m[1], +m[2] - 1, +m[3]).getDay() : -1; };
+    const tod = [wb('morning', 'Morning (before noon)', r => hr(r) != null && hr(r) < 12, SK.when), wb('afternoon', 'Afternoon (noon to 4:59 pm)', r => hr(r) != null && hr(r) >= 12 && hr(r) < 17, SK.when), wb('evening', 'Evening (5 pm on)', r => hr(r) != null && hr(r) >= 17, SK.when)];
+    const days = DAYS.map((nm, i) => wb('d' + i, nm, r => dow(r) === i, SK.when));
+    const kinds = [wb('doubles', 'Doubles', r => r.kind === 'doubles', SK.kind), wb('singles', 'Singles', r => r.kind === 'singles', SK.kind)];
+    const srcs = [wb('session', 'Sessions', r => !r.pickup, SK.kind), wb('pickup', 'Pickup games', r => r.pickup, SK.kind)];
+    return { n: tot.n, w: tot.w, l: tot.l, p, pct: pc(p), sessionGames: recs.filter(r => !r.pickup).length, pickupGames: recs.filter(r => r.pickup).length,
+      partners: { main, early }, trends, opp: { faced, pairs, toughest }, form: { roll, rollM, cur, bestWin: best, lastWin }, close, order, when: { tod, days, kinds, srcs, noTime: recs.filter(r => hr(r) == null).length } };
+  }
+  const NEG = '\u2212', DASH = '\u2013';
+  const sgn = n => (n > 0 ? '+' : n < 0 ? NEG : '') + Math.abs(n);
+  const fm = m => { if (m == null) return DASH; const r = Math.round(m * 10) / 10; return (r > 0 ? '+' : r < 0 ? NEG : '') + Math.abs(r).toFixed(1); };
+  const wlt = r => r.w + DASH + r.l;
+  const joinN = a => (a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  const NOT = 'Not enough games yet';
+  function gapLine(rows, what) {
+    const q = rows.filter(r => r.show); if (q.length < 2) return null;
+    const hi = q.slice().sort((a, b) => b.pct - a.pct || b.n - a.n)[0], lo = q.slice().sort((a, b) => a.pct - b.pct || b.n - a.n)[0];
+    if (hi.pct - lo.pct < SK.gap) return null;
+    return { hi, lo, what };
+  }
+  function insights(a) {
+    const I = {}, P = a.partners, own = a.pct;
+    if (!P.main.length) I.partners = [NOT + ': a partner needs ' + SK.min + ' or more games together.' + (P.early.length ? ' Pairings with 3\u20134 games are shown as early.' : '')];
+    else {
+      I.partners = []; const b = P.main[0], w = P.main[P.main.length - 1];
+      if (b.lift >= 5) I.partners.push('You win ' + b.lift + ' points more often with ' + b.name + ' than your average (' + b.pct + '% vs ' + own + '%).');
+      else I.partners.push('Your best results so far are with ' + b.name + ' (' + wlt(b) + ', ' + b.pct + '%), ' + (b.lift >= -4 ? 'about your average of ' + own + '%.' : 'still below your average of ' + own + '%.'));
+      if (P.main.length > 1 && w.lift <= -5) I.partners.push('You win ' + Math.abs(w.lift) + ' points less often with ' + w.name + ' than your average (' + w.pct + '% vs ' + own + '%).');
+    }
+    if (!a.trends.length) I.trends = [NOT + ': a partner needs ' + SK.min + ' or more games together to show a trend.'];
+    else {
+      const up = a.trends.filter(t => t.dir === 'up').map(t => t.name), dn = a.trends.filter(t => t.dir === 'down').map(t => t.name); I.trends = [];
+      if (up.length) I.trends.push('Improving lately with ' + joinN(up) + '.');
+      if (dn.length) I.trends.push('Slipping lately with ' + joinN(dn) + '.');
+      if (!up.length && !dn.length) I.trends.push('No partnership has changed much lately.');
+    }
+    const O = a.opp;
+    if (!O.faced.length && !O.pairs.length) I.opp = [NOT + ': an opponent or a pair needs ' + SK.min + ' or more games against you.'];
+    else {
+      I.opp = []; const f = O.faced[0] || O.pairs[0];
+      I.opp.push('Most faced: ' + f.name + ' (' + f.n + ' games, ' + wlt(f) + ').');
+      I.opp.push(O.toughest.length ? 'Toughest matchup: ' + O.toughest[0].name + ' (' + wlt(O.toughest[0]) + ', adjusted ' + O.toughest[0].adjPct + '%).' : 'No opponent is below your average yet.');
+    }
+    const F = a.form; I.form = [];
+    if (F.cur) I.form.push('Current streak: ' + F.cur.n + (F.cur.won ? ' win' : ' loss') + (F.cur.n === 1 ? '' : (F.cur.won ? 's' : 'es')) + '. Longest win streak: ' + F.bestWin + '.');
+    if (F.lastWin) I.form.push('Over your last ' + SK.win + ' games you won ' + pc(F.lastWin.f) + '% (' + wlt(F.lastWin) + '), compared with ' + own + '% overall.');
+    if (a.n <= SK.win) I.form.push(NOT + ': the charts need ' + (SK.win + 1) + ' or more games.');
+    const C = a.close;
+    if (C.close.n < SK.min) I.close = [NOT + ': close games need ' + SK.min + ' or more single games decided by ' + SK.close + ' points or fewer.'];
+    else { const df = C.pct - own; I.close = ['You win ' + C.pct + '% of close games (' + wlt(C.close) + '), ' + (Math.abs(df) < 5 ? 'about the same as' : Math.abs(df) + ' points ' + (df > 0 ? 'above' : 'below')) + ' your overall ' + own + '%.']; }
+    if (C.wideW + C.wideL) I.close.push('Games decided by ' + SK.wide + ' or more points: ' + C.wideW + ' won, ' + C.wideL + ' lost.');
+    const g = gapLine(a.order, 'order'), oq = a.order.filter(r => r.show);
+    I.order = oq.length < 2 ? [NOT + ': each group needs ' + SK.min + ' or more games to compare.'] : [g ? 'Your win % is highest in ' + g.hi.label.toLowerCase() + ' (' + g.hi.pct + '%) and lowest in ' + g.lo.label.toLowerCase() + ' (' + g.lo.pct + '%).' : 'Your win % is about the same across game order (within ' + SK.gap + ' points).'];
+    const W = a.when, gt = gapLine(W.tod, 'time'), gd = gapLine(W.days, 'day'), qt = W.tod.filter(r => r.show).length, qd = W.days.filter(r => r.show).length; I.when = [];
+    if (qt < 2 && qd < 2) I.when.push(NOT + ': time of day and day of week show once a group has ' + SK.when + ' or more games, and need two groups to compare.');
+    else {
+      const bits = []; if (gt) bits.push('in the ' + gt.hi.id + ' (' + gt.hi.pct + '%)'); if (gd) bits.push('on ' + gd.hi.label + 's (' + gd.hi.pct + '%)');
+      I.when.push(bits.length ? 'You win most often ' + bits.join(' and ') + '.' : 'Your results look about the same across the times and days with ' + SK.when + ' or more games.');
+    }
+    const gk = gapLine(W.kinds, 'kind'), gs = gapLine(W.srcs, 'src'), bits2 = [];
+    if (gk) bits2.push('You win more in ' + gk.hi.label.toLowerCase() + ' (' + gk.hi.pct + '%) than ' + gk.lo.label.toLowerCase() + ' (' + gk.lo.pct + '%)');
+    if (gs) bits2.push('more in ' + gs.hi.label.toLowerCase() + ' (' + gs.hi.pct + '%) than ' + gs.lo.label.toLowerCase() + ' (' + gs.lo.pct + '%)');
+    if (bits2.length) I.when.push(bits2.join(', and ') + '.');
+    return I;
+  }
+  const stTable = (id, cap, heads, rows) => '<table class="stt" id="' + id + '"><caption class="file-sr">' + H.esc(cap) + '</caption><thead><tr>' + heads.map(h => '<th scope="col">' + h + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table>';
+  const stSec = (id, title, body) => '<details class="card statsec" id="st-' + id + '" open><summary><h2>' + title + '</h2></summary><div class="statbody">' + body + '</div></details>';
+  const stIns = (id, lines) => '<div class="statins" id="ins-' + id + '">' + lines.map(t => '<p>' + H.esc(t) + '</p>').join('') + '</div>';
+  function stPartnerRow(r, early) {
+    return '<tr class="' + (early ? 'early' : '') + '" data-name="' + H.esc(r.name) + '" data-games="' + r.n + '" data-w="' + r.w + '" data-l="' + r.l + '" data-pct="' + r.pct + '" data-lift="' + r.lift + '" data-adj="' + r.adjPct + '" data-margin="' + (r.margin == null ? '' : Math.round(r.margin * 10) / 10) + '">' +
+      '<th scope="row">' + H.esc(r.name) + '<span class="stsub">' + (early ? '<span class="pill">early</span> needs ' + SK.min + '+' : 'adjusted ' + r.adjPct + '%') + '</span></th><td>' + r.n + '</td><td>' + wlt(r) + '</td><td>' + r.pct + '%</td><td>' + sgn(r.lift) + '</td><td>' + fm(r.margin) + '</td></tr>';
+  }
+  const stOppRow = r => '<tr data-name="' + H.esc(r.name) + '" data-games="' + r.n + '" data-w="' + r.w + '" data-l="' + r.l + '" data-pct="' + r.pct + '" data-adj="' + r.adjPct + '"><th scope="row">' + H.esc(r.name) + '</th><td>' + r.n + '</td><td>' + wlt(r) + '</td><td>' + r.pct + '%</td><td>' + r.adjPct + '%</td></tr>';
+  const stCountRow = r => '<tr data-id="' + r.id + '" data-games="' + r.n + '" data-w="' + r.w + '" data-pct="' + (r.pct == null ? '' : r.pct) + '"><th scope="row">' + H.esc(r.label) + '</th><td>' + r.n + '</td><td>' + (r.n ? wlt(r) : DASH) + '</td><td>' + (r.pct == null ? DASH : r.pct + '%') + '</td></tr>';
+  function stChart(id, label, vals, o) {
+    const w = 320, h = 130, L = 36, R = 8, T = 10, B = 22, n = vals.length, v = vals.filter(x => x != null);
+    if (v.length < 2) return '';
+    let lo = o.min != null ? o.min : Math.floor(Math.min.apply(null, v)), hi = o.max != null ? o.max : Math.ceil(Math.max.apply(null, v));
+    if (o.ref != null) { lo = Math.min(lo, o.ref); hi = Math.max(hi, o.ref); }
+    if (hi - lo < 1) { hi += 1; lo -= 1; }
+    const X = i => L + i * (w - L - R) / (n - 1), Y = x => T + (hi - x) * (h - T - B) / (hi - lo);
+    const pts = vals.map((x, i) => (x == null ? null : X(i).toFixed(1) + ',' + Y(x).toFixed(1))).filter(Boolean).join(' ');
+    const lab = (x, y) => '<text x="' + (L - 4) + '" y="' + (Y(y) + 3).toFixed(1) + '" text-anchor="end">' + o.fmt(x) + '</text>';
+    const aria = label + ': from ' + o.fmt(v[0]) + ' to ' + o.fmt(v[v.length - 1]) + ', low ' + o.fmt(Math.min.apply(null, v)) + ', high ' + o.fmt(Math.max.apply(null, v));
+    return '<svg class="stchart" id="' + id + '" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + H.esc(aria) + '"><title>' + H.esc(label) + '</title>' +
+      (o.ref != null ? '<line class="ref" x1="' + L + '" x2="' + (w - R) + '" y1="' + Y(o.ref).toFixed(1) + '" y2="' + Y(o.ref).toFixed(1) + '"/>' : '') +
+      '<polyline class="ln" points="' + pts + '"/>' + lab(hi, hi) + lab(lo, lo) + (o.ref != null && o.ref !== hi && o.ref !== lo ? lab(o.ref, o.ref) : '') +
+      '<text x="' + L + '" y="' + (h - 6) + '">game ' + o.x0 + '</text><text x="' + (w - R) + '" y="' + (h - 6) + '" text-anchor="end">game ' + o.x1 + '</text></svg>';
+  }
+  function statsHTML(d) {
+    const a = analytics(d), I = insights(a);
+    const hdr = '<div class="card" id="statshead"><p><a href="#/history" class="small" id="statsback">\u2190 Play History</a></p><h1>\u{1F4CA} Stats</h1>' +
+      (a.n ? '<p class="small muted" id="statsbase">Based on ' + a.n + ' game' + (a.n === 1 ? '' : 's') + ' with a result (' + a.sessionGames + ' from sessions, ' + a.pickupGames + ' pickup): ' + a.w + DASH + a.l + ', ' + a.pct + '%. Names you merged in Manage names count as one player, and your own name is left out. Small samples can mislead, so partners and opponents need ' + SK.min + '+ games.</p>' : '<p id="statsempty">' + NOT + '. Play a session or log a pickup game and your stats show up here.</p>') + '</div>';
+    if (!a.n) return hdr;
+    const P = a.partners, hd6 = ['Partner', 'Games', 'W' + DASH + 'L', 'Win %', 'Lift', 'Margin'];
+    const partners = stIns('partners', I.partners) + (P.main.length || P.early.length ? stTable('stpartners', 'Partners ranked by adjusted win percentage', hd6, P.main.map(r => stPartnerRow(r, false)).join('') + P.early.map(r => stPartnerRow(r, true)).join('')) +
+      '<p class="stnote muted">Ranked by adjusted win %: (wins + ' + SK.k + ' \u00d7 your overall win rate) \u00f7 (games + ' + SK.k + '), so a few games count less. Lift is the points your win % with them is above (+) or below (' + NEG + ') your overall ' + a.pct + '%. Margin is your average points ahead (+) or behind (' + NEG + ').</p>' : '');
+    const trends = stIns('trends', I.trends) + (a.trends.length ? stTable('sttrends', 'Recent games with each partner compared with earlier games', ['Partner', 'Recent', 'Earlier', 'Trend'], a.trends.map(t => '<tr data-name="' + H.esc(t.name) + '" data-dir="' + t.dir + '" data-recent="' + t.k + '" data-earlier="' + t.e + '"><th scope="row">' + H.esc(t.name) + '<span class="stsub">last ' + t.k + ' vs earlier ' + t.e + '</span></th><td>' + pc(t.rec.f) + '% (' + wlt(t.rec) + ')</td><td>' + pc(t.ear.f) + '% (' + wlt(t.ear) + ')</td><td class="sttrend">' + (t.dir === 'up' ? '\u25B2 Up' : t.dir === 'down' ? '\u25BC Down' : '\u25AC Steady') + '</td></tr>').join('')) +
+      '<p class="stnote muted">Last ' + 10 + ' games together (fewer if you have played less) against the rest. Up or down means a swing of ' + SK.td + ' points or more.</p>' : '');
+    const O = a.opp, oh = ['Opponent', 'Games', 'W' + DASH + 'L', 'Win %', 'Adjusted'];
+    const opp = stIns('opp', I.opp) + (O.faced.length ? '<h3>Most faced</h3>' + stTable('stfaced', 'Most faced opponents', oh, O.faced.slice(0, 5).map(stOppRow).join('')) : '') + (O.pairs.length ? '<h3>Opponent pairs</h3>' + stTable('stpairs', 'Most faced opponent pairs in doubles', ['Pair', 'Games', 'W' + DASH + 'L', 'Win %', 'Adjusted'], O.pairs.slice(0, 5).map(stOppRow).join('')) : '') +
+      (O.toughest.length ? '<h3>Toughest matchups</h3>' + stTable('sttough', 'Toughest matchups by adjusted win percentage', oh, O.toughest.map(stOppRow).join('')) : '');
+    const F = a.form, n0 = SK.win;
+    const form = stIns('form', I.form) + (F.roll.length >= 2 ? '<h3>Rolling win % (last ' + n0 + ' games)</h3>' + stChart('stwinchart', 'Rolling win percentage over ' + n0 + ' game windows', F.roll, { min: 0, max: 100, ref: 50, fmt: x => Math.round(x) + '%', x0: n0, x1: a.n }) +
+      '<h3>Average point margin (last ' + n0 + ' games)</h3>' + stChart('stmarginchart', 'Average point margin over ' + n0 + ' game windows', F.rollM, { ref: 0, fmt: x => fm(x), x0: n0, x1: a.n }) : '');
+    const C = a.close;
+    const close = stIns('close', I.close) + stTable('stclose', 'Close games compared with wide margins', ['Games', 'Count', 'W' + DASH + 'L', 'Win %'],
+      '<tr data-id="close" data-games="' + C.close.n + '" data-w="' + C.close.w + '" data-pct="' + (C.pct == null ? '' : C.pct) + '"><th scope="row">Close (' + SK.close + ' points or fewer)</th><td>' + C.close.n + '</td><td>' + (C.close.n ? wlt(C.close) : DASH) + '</td><td>' + (C.pct == null ? DASH : C.pct + '%') + '</td></tr>' +
+      '<tr data-id="mid" data-games="' + C.mid + '"><th scope="row">In between (3\u20134 points)</th><td>' + C.mid + '</td><td>' + DASH + '</td><td>' + DASH + '</td></tr>' +
+      '<tr data-id="widew" data-games="' + C.wideW + '"><th scope="row">Won by ' + SK.wide + '+ points</th><td>' + C.wideW + '</td><td>' + DASH + '</td><td>' + DASH + '</td></tr>' +
+      '<tr data-id="widel" data-games="' + C.wideL + '"><th scope="row">Lost by ' + SK.wide + '+ points</th><td>' + C.wideL + '</td><td>' + DASH + '</td><td>' + DASH + '</td></tr>') +
+      '<p class="stnote muted">Single games only. Win-by rules are not saved in your history, so close means 2 points or fewer, which covers win-by-1 and win-by-2.' + (C.series ? ' ' + C.series + ' best-of game' + (C.series === 1 ? '' : 's') + ' not counted here.' : '') + (C.noScore ? ' ' + C.noScore + ' game' + (C.noScore === 1 ? ' has' : 's have') + ' no readable score.' : '') + '</p>';
+    const order = stIns('order', I.order) + stTable('storder', 'Results by game order in a session', ['Game', 'Games', 'W' + DASH + 'L', 'Win %'], a.order.map(r => stCountRow(Object.assign({}, r, { pct: r.show ? r.pct : null }))).join('')) +
+      '<p class="stnote muted">Order within a session, ignoring cut-throat games. A pickup game is numbered by its place among that day\u2019s games. A win % shows once a group has ' + SK.min + '+ games.</p>';
+    const W = a.when, shown = rows => rows.filter(r => r.show);
+    const when = stIns('when', I.when) + (shown(W.tod).length ? '<h3>Time of day</h3>' + stTable('sttod', 'Results by time of day', ['Time', 'Games', 'W' + DASH + 'L', 'Win %'], shown(W.tod).map(stCountRow).join('')) : '') +
+      (shown(W.days).length ? '<h3>Day of week</h3>' + stTable('stdow', 'Results by day of week', ['Day', 'Games', 'W' + DASH + 'L', 'Win %'], shown(W.days).map(stCountRow).join('')) : '') +
+      (shown(W.kinds).length || shown(W.srcs).length ? '<h3>How you play</h3>' + stTable('sthow', 'Results by doubles or singles and session or pickup', ['Type', 'Games', 'W' + DASH + 'L', 'Win %'], shown(W.kinds).concat(shown(W.srcs)).map(stCountRow).join('')) : '') +
+      '<p class="stnote muted">Time of day and day of week show once a group has ' + SK.when + '+ games; doubles, singles, sessions and pickup games need ' + SK.min + '+.' + (W.noTime ? ' ' + W.noTime + ' game' + (W.noTime === 1 ? ' has' : 's have') + ' no start time.' : '') + '</p>';
+    const how = '<details class="card statsec" id="st-how"><summary><h2>How this is worked out</h2></summary><div class="statbody stnote"><ul><li>Only games with a win or loss count. Cut-throat games and cleared scores are left out.</li><li>Adjusted win % = (wins + ' + SK.k + ' \u00d7 overall win rate) \u00f7 (games + ' + SK.k + '). Lift = win % \u2212 overall win %.</li><li>Partners and opponents: ' + SK.min + '+ games to be ranked, 3\u20134 shown greyed as early, fewer hidden.</li><li>Trend: your last 10 games with a partner (or half of them if fewer) against the earlier ones; up or down is ' + SK.td + '+ points apart.</li><li>Rolling charts use a ' + SK.win + '-game window and need ' + (SK.win + 1) + '+ games.</li><li>Close = a single game decided by ' + SK.close + ' points or fewer; wide = ' + SK.wide + ' or more. Best-of series use the average points per game for margins.</li><li>A difference is only pointed out when groups are ' + SK.gap + '+ points apart.</li></ul></div></details>';
+    return hdr + stSec('partners', 'Best partners', partners) + stSec('trends', 'Partner trends', trends) + stSec('opp', 'Opponents', opp) + stSec('form', 'Form', form) + stSec('close', 'Close games', close) + stSec('order', 'Game order', order) + stSec('when', 'When and how you play', when) + how;
+  }
+  function renderStats() {
+    document.title = 'Stats \u00b7 Play History \u00b7 Pickleball Zero';
+    H.app.innerHTML = statsHTML(load());
+  }
+  const isRoute = () => /^#\/history(\/(add|names|stats|restore|[a-f0-9]{16,32}(\/edit)?))?$/.test(location.hash);
   function homeHTML() {
     const d = load(), list = live(d);
     if (!list.length) return '<div class="card histhome" id="histhome"><div class="row"><span class="grow"><b>\u{1F4D2} Play History</b><br><span class="small muted" id="histempty">No games on this device yet.</span></span></div>' +
@@ -553,6 +749,7 @@
   function render() {
     if (location.hash === '#/history/add') return renderForm(null);
     if (location.hash === '#/history/names') return renderNames();
+    if (location.hash === '#/history/stats') return renderStats();
     const me_ = location.hash.match(/^#\/history\/([a-f0-9]{16,32})\/edit$/);
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
@@ -562,7 +759,7 @@
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
     const rows = list.map(rowHTML).join('');
     H.app.innerHTML = '<div class="card" id="histpage"><p><a href="#/" class="small">\u2190 Home</a></p><h1>\u{1F4D2} Play History</h1>' +
-      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '</div>' + rem +
+      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a></div></div>' + rem +
       '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || '<p class="muted">No games yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>') + '</div>' +
       '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
       '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
@@ -759,5 +956,5 @@
     if (bkOn()) bkSchedule(1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkSchedule(800); });
   }
-  window.PLHistory = { init, record, render, isRoute, homeHTML, load, save, mergeAll, stats, bkSync, normCode };
+  window.PLHistory = { init, record, render, isRoute, homeHTML, load, save, mergeAll, stats, bkSync, normCode, analytics };
 })();

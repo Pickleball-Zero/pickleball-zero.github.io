@@ -434,3 +434,27 @@ body.hometabbed main#app{display:flex;flex-direction:column}.hometabs{order:-1;d
 body.hometabbed{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
 body.hometabbed .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
 body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bottom:0}}
+/* PP-50: Play History stats page */
+.statsec{padding:0;overflow:hidden}
+.statsec>summary{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 14px;cursor:pointer;list-style:none}
+.statsec>summary::-webkit-details-marker{display:none}
+.statsec>summary h2{margin:0;font-size:19px}
+.statsec>summary::after{content:"\25BE";margin-left:auto;color:var(--muted);font-size:18px}
+.statsec:not([open])>summary::after{content:"\25B8"}
+.statsec>summary:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
+.statbody{padding:0 14px 14px}.statbody h3{margin:14px 0 2px;font-size:16px}
+.statins p{margin:6px 0}
+.stt{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+.stt th,.stt td{padding:8px 4px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.stt th:nth-child(2),.stt td:nth-child(2){text-align:right}
+.stt th:first-child,.stt td:first-child{text-align:left}
+.stt thead th{font-size:12px;color:var(--muted);font-weight:700;text-transform:none}
+.stt tbody th{font-size:14px;color:var(--ink);font-weight:700;text-transform:none}
+.stt .stsub{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.stt tr.early th,.stt tr.early td{color:var(--muted)}.stt tr.early{opacity:.85}
+.sttrend{font-weight:800;white-space:nowrap}
+.stchart{width:100%;height:auto;display:block;margin:6px 0;color:var(--muted)}
+.stchart .ln{fill:none;stroke:var(--brand);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.stchart .ref{stroke:var(--line);stroke-dasharray:4 3}
+.stchart text{fill:var(--muted);font-size:10px}
+.stnote{font-size:13px}

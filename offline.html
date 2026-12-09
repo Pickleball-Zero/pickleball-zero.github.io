@@ -431,9 +431,20 @@ button.rt.ratebtn{cursor:pointer;min-height:30px;margin-left:0;font-size:13px}
 nav.tabs{flex-wrap:wrap;overflow-x:visible}nav.tabs>*{flex:0 0 auto}
 /* PP-47/PP-48: pickup name list: about 4 rows, scrolls inside */
 .pklist{max-height:202px;-webkit-overflow-scrolling:touch}
-/* PP-48: date/time inputs on phones (iPhone gives them an intrinsic min-width that overflows the card) */
+/* PP-48: date/time inputs on phones */
 input[type=datetime-local],input[type=date],input[type=time]{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;-webkit-appearance:none;appearance:none}
 input[type=datetime-local]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value{text-align:left;min-height:1.2em;line-height:1.4}
+/* PP-49: tabs on the /live/ main screen. Wide: a row under the header. Phones (<700px): fixed bottom bar. */
+body.hometabbed main#app{display:flex;flex-direction:column}.hometabs{order:-1;display:flex;gap:6px;margin:0 0 12px;padding:4px;background:var(--card);border:2px solid var(--line);border-radius:14px}
+.hometab{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+.hometab[aria-selected=true]{background:var(--brand);color:#fff}
+.hometab:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+.htico{display:inline-flex}.htico svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:700px){.hometabs{position:fixed;left:0;right:0;bottom:0;z-index:25;margin:0;border-radius:0;border-left:0;border-right:0;border-bottom:0;gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+.hometab{flex-direction:column;gap:2px;min-height:56px;padding:4px 2px;font-size:12px}
+body.hometabbed{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+body.hometabbed .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bottom:0}}
 
 </style>
 </head>

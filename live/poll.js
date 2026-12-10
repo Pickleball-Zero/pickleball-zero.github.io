@@ -142,9 +142,12 @@ function homeSessions() {
 function sessionRow(helpers, x) {
   h = helpers || h;
   const when = x.date ? h.fmtWhen(x.date, x.time, true) : '';
-  const canJoin = !x.ended && x.regOpen !== false && !((evFor(x) || {}).cancelled);
+  const ev = evFor(x), canJoin = !x.ended && x.regOpen !== false && !(ev || {}).cancelled;
   const f = x.ended ? null : fitOf(x.poll, x);
-  return `<div class="row minerow pollsessrow${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-fitstate="${f ? f.state : ''}"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span>${evLine(x)}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
+  // PP-53: same card as the sessions on this phone: details, and the answer badge ("Not signed up" until Join).
+  const det = h.cardDetailHTML ? (ev || !x.ended ? h.cardDetailHTML(ev, { ended: !!x.ended, started: !!x.started }) : '') : evLine(x);
+  const badge = h.ansBadgeHTML ? ' ' + h.ansBadgeHTML('none', !!x.ended) : '';
+  return `<div class="row minerow pollsessrow sesscard${(ev || {}).cancelled ? ' cancelledcard' : ''}${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-ans="none" data-fitstate="${f ? f.state : ''}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a></span><span class="sdl sdpills"><span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${badge}${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}</span><span class="sdl small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) + (x.time ? '' : ' <span class="sdnone">· start time not set</span>') : ''}</span>${det}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
 // Gender saved on this device (profile), sent with the poll Join so the new roster entry gets it. null = not set.
 const profileGender = () => { const pr = window.PLRating && window.PLRating.profile(); return (pr && (pr.g === 'M' || pr.g === 'F')) ? pr.g : null; };

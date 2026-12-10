@@ -24,6 +24,8 @@ const todayStr = () => { const n = new Date(); return n.getFullYear() + '-' + St
 // Home list buckets: ended -> previous; a future date and not started -> upcoming; everything else (in progress, today, undated) -> current.
 function sessionBucket(x) {
   if (x.ended) return 'previous';
+  // PP-53: a cancelled session stays under Current / Upcoming until its day is over; then (or with no date) it moves to Previous.
+  if ((x.cancelled || (x.ev && x.ev.cancelled)) && (!x.date || x.date < todayStr())) return 'previous';
   if (x.date && !x.started) {
     const now = new Date(), d = dateOf(x.date);
     if (d) { const m = /^(\d{2}):(\d{2})$/.exec(x.time || ''); const start = m ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), +m[1], +m[2]) : d;
@@ -36,7 +38,7 @@ const vlink = (view) => LOCAL ? '#/' + (view || 'player') : sl(S.id, view);
 let S = null, route = null, KEY = null, tab = LS.get('pz-tab', 'board'), es = null, pollT = null, sseOK = false;
 
 // theme
-function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; }
+function applyTheme() { const t = LS.get('pz-theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; document.querySelectorAll('[data-themepick]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themepick === t))); }
 applyTheme(); $('#theme').onclick = () => { LS.set('pz-theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); applyTheme(); };
 
 // A toast shown while a dialog is open sits at the top; once the dialog closes it drops back to its usual place (docked in the phone bar).
@@ -1843,17 +1845,74 @@ function confirmForget(s) {
   forgetSession(s.id);
   renderHome();
 }
+// ---------- PP-53: session cards on the Sessions tab
+// Each card shows title, date and start time, location, game type, players as going/max and the waitlist, plus this phone's own answer as a badge.
+// pl_session_status only returns name, date, time, ended and started, so the details come from pl_get_session (no database change) and are kept
+// on this phone in pz-sdet (never synced) so the list paints at once and still shows something with no signal.
+const SDET = 'pz-sdet';
+const sdetAll = () => { const v = LS.get(SDET, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+const ANS_LABEL = { going: 'Going', wait: 'Waitlist', cant: 'Can’t', none: 'Not signed up' };
+const ANS_MARK = { going: '✓', wait: '⏳', cant: '✕', none: '○' };
+// A session that is over says "Went" instead of "Going"; the other answers keep their words.
+function ansBadgeHTML(ans, ended) {
+  const a = ANS_LABEL[ans] ? ans : 'none';
+  const lab = a === 'going' && ended ? 'Went' : ANS_LABEL[a];
+  return `<span class="ansbadge ans-${a}" data-ans="${a}"><span aria-hidden="true">${ANS_MARK[a]}</span> ${lab}</span>`;
+}
+// d = { loc, gt, going, wait, min, max, cancelled } or null while not loaded.
+function cardDetailHTML(d, o) {
+  o = o || {};
+  if (!d) return `<span class="sdl small muted evsub sdload">Loading details…</span>`;
+  const gt = d.gt === 'singles' ? 'Singles' : 'Doubles';
+  const where = d.loc ? esc(d.loc) : '<span class="sdnone">No location set</span>';
+  const need = d.min ? Math.max(0, d.min - d.going) : 0;
+  const pill = d.cancelled ? '<span class="pill cancelled" data-evstate="cancelled">Cancelled</span>'
+    : (o.ended || o.started) ? '' : need > 0 ? `<span class="pill warn" data-evstate="short">Needs ${need} more</span>`
+    : (d.max && d.going >= d.max) ? '<span class="pill" data-evstate="full">Full</span>' : d.min ? '<span class="pill ok" data-evstate="on">On</span>' : '';
+  const players = d.max ? `<b class="sdn">${d.going}/${d.max}</b> players` : `<b class="sdn">${d.going}</b> players <span class="sdnone">(no max)</span>`;
+  return `<span class="sdl small muted evsub sdwhere"><span aria-hidden="true">📍</span> ${where} · ${gt}</span><span class="sdl small sdcount"><span aria-hidden="true">👥</span> ${players} · Waitlist <b class="sdw">${d.wait || 0}</b>${pill ? ' ' + pill : ''}</span>`;
+}
+function detOfState(id, st) {
+  const E = window.PLEngine, e = E.eventOf(st), a = E.attendance(st);
+  let ans = 'none';
+  const tok = LS.get('pz-ptok-' + id, null), meId = LS.get('pz-me-' + id, '');
+  if (tok && meId) { const p = (st.players || []).find(x => x.id === meId && !x.removed); if (p) ans = E.rsvpOf(p) || 'none'; }
+  return { at: Date.now(), loc: e.loc, gt: (st.settings || {}).gameType === 'singles' ? 'singles' : 'doubles', going: a.count, wait: a.wait.length, min: e.min, max: e.max, cancelled: e.cancelled, end: !!st.ended, ans };
+}
+// This phone's answer counts only while it holds a claim for a player (token + player id); otherwise "Not signed up".
+const myAnswerOf = (id, d) => (d && d.ans && LS.get('pz-ptok-' + id, null) && LS.get('pz-me-' + id, '')) ? d.ans : 'none';
+let detBusy = false;
+async function refreshDetails() {
+  if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc || !window.PLEngine || detBusy) return;
+  const mine = LS.get('pz-mine', []), cache = sdetAll(), now = Date.now();
+  // Sessions that ended are read once and reused for a day; the others at most every 15 seconds.
+  const need = mine.filter(s => { const c = cache[s.id]; return !s.gone && !(c && now - c.at < (c.end ? 86400000 : 15000)); }).slice(0, 30);
+  if (!need.length) return;
+  detBusy = true;
+  const got = {}; let i = 0;
+  const worker = async () => { while (i < need.length) { const s = need[i++]; try { const g = await window.PLRemote.rpc('pl_get_session', { p_id: s.id }); if (g && g.state) got[s.id] = detOfState(s.id, g.state); } catch (e) { } } };
+  try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { detBusy = false; }
+  const ids = Object.keys(got); if (!ids.length) return;
+  const keep = new Set(LS.get('pz-mine', []).map(x => x.id)), next = {}, old = sdetAll();
+  Object.keys(old).forEach(k => { if (keep.has(k)) next[k] = old[k]; });
+  ids.forEach(k => { if (keep.has(k)) next[k] = got[k]; });
+  LS.set(SDET, next);
+  rerenderHomeList();
+}
 function mineRow(s, state) {
   const role = sessionRole(s);
+  const d = sdetAll()[s.id] || null, ended = !!s.ended || !!(d && d.end);
   const date = s.date ? fmtWhen(s.date, s.time, true) : (s.at > 1e12 ? 'Opened ' + new Date(s.at).toLocaleDateString() : '');
-  let sub = `<span class="small muted${s.date ? ' minedate' : ''}">${s.date ? '📅 ' : ''}${esc(date)}</span>`;
-  if (state === 'gone') sub = `<span class="small minerow-gone">No longer available</span>`;
-  if (state === 'error') sub = `<span class="small muted">Couldn’t check this session</span>`;
+  const dateLine = `<span class="sdl small muted minedate">${s.date ? '📅 ' : ''}${esc(date)}${s.date && !s.time ? ' <span class="sdnone">· start time not set</span>' : ''}</span>`;
+  let sub = dateLine + cardDetailHTML(d, { ended, started: !!s.started });
+  if (state === 'gone') sub = `<span class="sdl small minerow-gone">No longer available</span>`;
+  if (state === 'error') sub = dateLine + `<span class="sdl small muted">Couldn’t check this session</span>` + (d ? cardDetailHTML(d, { ended, started: !!s.started }) : '');
   const pcode = (s && s.code) || LS.get('pz-pcode-' + s.id, null);
   const playerHref = pcode ? sl(s.id, 'p/' + pcode) : sl(s.id);
   const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id) : playerHref;
   const roleLabel = role === 'organizer' ? 'Organizer' : role === 'spectator' ? 'Spectator' : 'Player';
-  const label = `<span class="pill role-${role}">${roleLabel}</span>`;
+  const ans = myAnswerOf(s.id, d);
+  const label = `<span class="pill role-${role}">${roleLabel}</span>` + (state === 'gone' ? '' : ' ' + ansBadgeHTML(ans, ended));
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
   const del = (role === 'organizer' && s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
   const links = state === 'gone'
@@ -1863,7 +1922,7 @@ function mineRow(s, state) {
       : role === 'spectator'
         ? `<a class="btn sm" href="${sl(s.id)}">Spectator view</a>${rm}`
         : `<a class="btn sm" href="${playerHref}">Player view</a>${rm}`);
-  return `<div class="row minerow" data-sid="${esc(s.id)}" data-role="${role}"><span class="grow"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a> ${label}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
+  return `<div class="row minerow sesscard${d && d.cancelled ? ' cancelledcard' : ''}" data-sid="${esc(s.id)}" data-role="${role}" data-ans="${state === 'gone' ? '' : ans}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a></span><span class="sdl sdpills">${label}</span>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
   app.querySelectorAll('[data-forget]').forEach(b => {
@@ -1920,7 +1979,8 @@ function homeListHTML() {
   const ids = new Set(mine.map(x => x.id));
   const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
   if (!mine.length && !extra.length) return '';
-  const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(s), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
+  const dets = sdetAll();
+  const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(Object.assign({}, s, { cancelled: !!(dets[s.id] && dets[s.id].cancelled) })), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
     .concat(extra.map(x => { const f = window.PLPollUI.fitOf ? window.PLPollUI.fitOf(pollHelpers(), x) : null; return { b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, fit: f && f.state === 'whole' ? 0 : 1, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) }; }));
   const key = x => (x.s.date || '') + ' ' + (x.s.time || '');
   const cur = items.filter(x => x.b === 'current').sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
@@ -1995,22 +2055,104 @@ function bindJoinSession() {
   $('#joinurl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); goJoin(); } };
 }
 
-// ---------- PP-49: tabs on the /live/ main screen (Sessions, Leagues, Polls, History, Devices). Multi-phone build only; the one-device root site has no home screen.
+// ---------- PP-49 / PP-54: tabs on the /live/ main screen (Sessions, Leagues, Polls, History, Settings). Multi-phone build only; the one-device root site has no home screen.
 // Mapping: Sessions = the create-session card + this device's session list; Leagues = the Leagues card; Polls = the Find a time card;
-// History = the Play History card (including its empty-state Restore / Add a game); Devices = Your devices.
+// History = the Play History card (including its empty-state Restore / Add a game); Settings = Your profile, Your devices, theme, Terms of Use and the app version (it was the Devices tab; #/home/devices still opens it).
 // Routes: #/home/<tab>. #/ (bare) shows the last tab (localStorage pz-home-tab, default sessions) without adding a history entry.
-const HOME_TABS = [['sessions', 'Sessions'], ['leagues', 'Leagues'], ['polls', 'Polls'], ['history', 'History'], ['devices', 'Devices']];
+const HOME_TABS = [['sessions', 'Sessions'], ['leagues', 'Leagues'], ['polls', 'Polls'], ['history', 'History'], ['settings', 'Settings']];
 const TAB_ICON = {
   sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14M3 12h18"/></svg>',
   leagues: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M9 17h6v3H9z"/></svg>',
   polls: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 13v3l2 1"/></svg>',
   history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
-  devices: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="12" height="9" rx="1"/><path d="M2 17h14"/><rect x="16" y="9" width="5" height="10" rx="1"/></svg>'
+  settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
 };
+// ---------- PP-54: Settings tab (profile on this phone, devices, theme, terms, version)
+// "Your profile" shows what pz-profile holds (name, gender, doubles and singles level) and edits it through the same helpers the sign-up and poll cards use.
+let setEdit = false, setDraft = null;
+const GENDER_WORD = { M: 'Male', F: 'Female', '': 'Not set' };
+function profileCardHTML() {
+  const p = profile();
+  if (!setEdit) {
+    return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
+    <p class="small muted">Saved on this device only. It fills in your name and skill level when you join a session or answer a poll.</p>
+    <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div></dl>
+    <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div></div>`;
+  }
+  return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
+    <label for="pf-nameinp"><b>Name</b></label>
+    <input id="pf-nameinp" class="setinput" type="text" autocomplete="off" maxlength="30" placeholder="Your name" value="${esc(setDraft.name)}">
+    <div class="row pgend" style="margin-top:10px"><span class="small muted grow">Gender (for mixed pairing, optional)</span>${genderPickHTML('data-sg', setDraft.g, 'Gender (optional)')}</div>
+    <p class="small muted" style="margin:10px 0 4px">Self-reported skill level. NR = not rated.</p>${rpHTML('settings')}
+    <div class="small warnbox" id="pf-err" role="alert" hidden></div>
+    <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="pf-save">Save profile</button><button type="button" class="btn sec" id="pf-cancel">Cancel</button></div></div>`;
+}
+function bindProfileCard() {
+  const card = $('#setprofile'); if (!card) return;
+  const redraw = () => { card.outerHTML = profileCardHTML(); bindProfileCard(); };
+  const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
+  const inp = $('#pf-nameinp'); if (!inp) return;
+  inp.oninput = () => { setDraft.name = inp.value; };
+  card.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { setDraft.g = b.dataset.sg; card.querySelectorAll('[data-sg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.sg === setDraft.g))); });
+  rpBind(card);
+  $('#pf-cancel').onclick = () => { setEdit = false; setDraft = null; delete RPS.settings; redraw(); };
+  $('#pf-save').onclick = () => {
+    const err = $('#pf-err'), name = window.PLEngine.cleanName(setDraft.name, 30);
+    const bad = !name || name.length < 2 ? 'Type your name (at least 2 characters).' : rpErr('settings') ? 'Fix the level first: a number from 2.000 to 8.000, or pick a level.' : '';
+    if (bad) { err.hidden = false; err.textContent = bad; return; }
+    const st = RPS.settings;
+    saveProfile(st.dr, st.sr, name, setDraft.g); LS.set('pz-last-name', name);
+    setEdit = false; setDraft = null; delete RPS.settings; redraw(); toast('Profile saved');
+  };
+}
+const themeNow = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+function appearanceHTML() {
+  const t = themeNow();
+  return `<div class="card" id="setlook"><h2>🎨 Appearance</h2><div class="row"><span class="grow">Theme</span><div class="seg" role="group" aria-label="Theme">${[['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button type="button" data-themepick="${k}" aria-pressed="${t === k}">${l}</button>`).join('')}</div></div></div>`;
+}
+function aboutHTML() {
+  const href = (window.PZTerms && window.PZTerms.termsUrl) ? window.PZTerms.termsUrl() : 'terms.html';
+  const ext = href.indexOf('terms.html') >= 0;
+  const bt = /^\d{10}$/.test(BUILD_V) ? new Date(+BUILD_V * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+  return `<div class="card" id="setabout"><h2>ℹ️ About</h2><div class="row"><a class="btn sec" id="termslink" href="${esc(href)}"${ext ? ' target="_blank" rel="noopener"' : ''}>Terms of Use</a></div>
+    <p class="small muted" id="appver" style="margin-bottom:0">Version ${esc(BUILD_V)}${bt ? ' · ' + esc(bt) : ''}</p></div>`;
+}
+function dataInfoHTML() {
+  return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
+  <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
+  <h3>On this phone only</h3>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your profile (name, gender, skill level), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <h3>On your linked devices</h3>
+  <p>If you link devices (Your devices, above), the sessions, leagues and polls you organize, with their organizer links, are copied between them. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. Sessions you joined as a player or follow as a spectator are not copied; each device keeps its own. Your profile, Play History and theme are not copied either.</p>
+  <h3>On the server</h3>
+  <ul class="datalist"><li>Sessions: the name, date, location, players, games, scores and who is going. Anyone who has a session link can see it. That is how everyone's phones show the same session.</li>
+  <li>Poll answers: the name and free hours each person gave. The organizer sees them.</li>
+  <li>The encrypted copies above: the linked-devices copy and the online Play History backup, if you turn them on. Only a device that has your link or backup code can read them. Online history copies that nobody opens for a year are removed.</li></ul>
+  <h3>If you do not visit for a while</h3>
+  <p>Browsers can clear a website's saved data on their own. On iPhone, Safari clears it after about a week without a visit, unless the site was added to the Home Screen. Other browsers, such as Chrome on Android, normally keep it, but can clear it when the phone is running low on space. Adding the site to your Home Screen makes clearing less likely. Either way, an Export file or the online backup keeps your Play History safe.</p>
+  <h3>If you clear your cache or website data</h3>
+  <ul class="datalist"><li>Clearing only the cache (temporary files) normally keeps your lists and history. It removes the saved copy of the app that lets it open with no signal, and that copy is downloaded again the next time you are online.</li>
+  <li>Clearing website data (on iPhone, Clear History and Website Data; on Android, Cookies and site data) removes everything saved on this phone for this site: your session list and organizer links, the player you picked, your profile, your Play History, your backup code and your device link.</li>
+  <li>What stays: sessions and polls on the server, which anyone with their link can still open, and organizer links on any linked device. Your Play History can be restored from an Export file or with your backup code (Play History backup, above).</li></ul>
+  <p class="small muted">Before you clear anything: export your history, turn on the online backup, and link your other devices.</p>
+  <h3>Add this site to your Home Screen</h3>
+  <details class="datasteps" id="hs-iphone"><summary>iPhone</summary><ol><li>Open this page in Safari.</li><li>Tap the Share button (a square with an arrow pointing up).</li><li>Scroll down and tap Add to Home Screen, then tap Add.</li><li>Open the app from the new icon.</li></ol></details>
+  <details class="datasteps" id="hs-android"><summary>Android</summary><ol><li>Open this page in Chrome.</li><li>Tap the menu button (three dots).</li><li>Tap Add to Home screen (or Install app), then confirm.</li><li>Open the app from the new icon.</li></ol></details>
+  <p class="small muted">An app opened from the Home Screen keeps its own storage, separate from the browser, so it starts empty. Bring your Play History over with an Export file or your backup code, your organizer lists with Link another device, and open your player links again to rejoin sessions.</p>
+  </details></div>`;
+}
+function settingsHTML() { return profileCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + (window.PLHistory && window.PLHistory.settingsHTML ? window.PLHistory.settingsHTML() : '') + dataInfoHTML() + appearanceHTML() + aboutHTML(); }
+function bindSettings() {
+  bindProfileCard();
+  if (window.PLHistory && window.PLHistory.bindSettings) window.PLHistory.bindSettings();
+  document.querySelectorAll('[data-themepick]').forEach(b => b.onclick = () => { LS.set('pz-theme', b.dataset.themepick); applyTheme(); });
+}
+
 const TAB_KEY = 'pz-home-tab';
 const tabOk = t => HOME_TABS.some(x => x[0] === t);
-function hashTab() { if (/^#\/history(\/restore)?\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); return m && tabOk(m[1]) ? m[1] : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
-function storedTab() { try { const t = localStorage.getItem(TAB_KEY); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
+const tabAlias = t => t === 'devices' ? 'settings' : t; // the Devices tab became Settings (PP-54); old links and a saved tab still land on it
+function hashTab() { if (/^#\/history\/(restore|backup)\/?$/.test(location.hash)) return 'settings'; if (/^#\/history\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
+function storedTab() { try { const t = tabAlias(localStorage.getItem(TAB_KEY)); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
 function homeTabsBarHTML() {
   return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
 }
@@ -2018,9 +2160,8 @@ function homeTabsRest() {
   const hist = window.PLHistory ? window.PLHistory.homeHTML() : '';
   const polls = pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : '';
   const leagues = leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : '';
-  const sync = syncOn() ? window.PLSync.homeHTML() : '';
-  const panel = (k, inner, empty) => '<div class="homepanel" data-panel="' + k + '" role="tabpanel" id="panel-' + k + '" aria-labelledby="tab-' + k + '" hidden>' + (inner || '<div class="card"><p class="muted">' + empty + '</p></div>') + '</div>';
-  return panel('leagues', leagues, 'Leagues are not available right now.') + panel('polls', polls, 'Polls are not available right now.') + panel('history', hist, 'Play History is not available right now.') + panel('devices', sync, 'Device linking is not available right now.') + homeTabsBarHTML();
+    const panel = (k, inner, empty) => '<div class="homepanel" data-panel="' + k + '" role="tabpanel" id="panel-' + k + '" aria-labelledby="tab-' + k + '" hidden>' + (inner || '<div class="card"><p class="muted">' + empty + '</p></div>') + '</div>';
+  return panel('leagues', leagues, 'Leagues are not available right now.') + panel('polls', polls, 'Polls are not available right now.') + panel('history', hist, 'Play History is not available right now.') + panel('settings', settingsHTML(), 'Settings are not available right now.') + homeTabsBarHTML();
 }
 function applyHomeTab() {
   const fromHash = hashTab();
@@ -2077,8 +2218,8 @@ function renderHome() {
   if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
-  if (REMOTE && mine.length) refreshMineList();
-  if (REMOTE) { bindHomeTabs(); applyHomeTab(); }
+  if (REMOTE && mine.length) { refreshMineList(); refreshDetails(); }
+  if (REMOTE) { bindHomeTabs(); applyHomeTab(); bindSettings(); }
   if (REMOTE && window.PLHistory && window.PLHistory.bindHome) window.PLHistory.bindHome();
   bindJoinSession();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
@@ -2108,7 +2249,7 @@ function leagueHelpers() {
 const leaguesOn = () => REMOTE && !!window.PLLeagueUI && !!window.PLLeagueCalc;
 // ---------- FIND A TIME polls (multi-phone only; the pages live in live/poll.js)
 function pollHelpers() {
-  return Object.assign(leagueHelpers(), { sl, go, fmtWhen, sessionBucket, todayStr, derivePlayerCode, rerenderHomeList,
+  return Object.assign(leagueHelpers(), { sl, go, fmtWhen, sessionBucket, cardDetailHTML, ansBadgeHTML, todayStr, derivePlayerCode, rerenderHomeList,
     copy: (t, org) => { const msg = org ? 'Poll organizer link copied. Anyone with it can see every answer and create sessions. Keep it private.' : 'Copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Poll organizer link (keep private):' : 'Copy this:', t); }); } });
 }
 const pollsOn = () => REMOTE && !!window.PLPollUI;

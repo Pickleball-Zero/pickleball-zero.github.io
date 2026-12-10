@@ -851,7 +851,7 @@ function attLine(at) {
 function evCardHTML(extra) {
   const e = EVENT(), at = ATT(), rule = EN().ruleText(e.min, e.max), when = S.date ? fmtWhen(S.date, S.time) : '';
   return `${cancelBannerHTML()}<div class="card evcard noprint" id="evcard"><h2 class="evtitle">${esc(S.name)}</h2>
-  ${when ? `<p class="evline" id="evwhen"><span aria-hidden="true">📅</span> ${esc(when)}</p>` : ''}
+  ${when ? `<p class="evline sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(when)}</p>` : ''}
   ${e.loc ? `<p class="evline" id="evloc"><span aria-hidden="true">📍</span> <span class="evaddr">${esc(e.loc)}</span></p>` : ''}
   <p class="evline" id="evplay"><span aria-hidden="true">🏓</span> ${esc(EN().playText(S))}</p>
   ${rule ? `<p class="evline" id="evrule"><span aria-hidden="true">👥</span> ${esc(rule)}</p>` : ''}

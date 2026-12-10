@@ -460,3 +460,7 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 .stnote{font-size:13px}
 /* PP-51: History tab shows the full Play History page; its buttons are large tap targets on wide screens too */
 #panel-history .btn.sm{min-height:44px}
+
+/* PP-54: gender picker (M / F / –) on the poll skill card and the "Playing as" card; large tap targets */
+.gseg button{min-width:44px;min-height:44px}
+.mygender,.pgend{margin-top:8px;gap:8px;flex-wrap:wrap}

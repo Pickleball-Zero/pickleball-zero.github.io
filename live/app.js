@@ -109,6 +109,7 @@ async function claimName(pid) {
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
     endClaim = false; historyBackfill(r.player);
     await pushMyRating('claim', r.token, r.name);
+    rememberGender(r.player);
     toast(`You're playing as ${r.name}`);
     render(); load();
   } catch (e) {
@@ -132,7 +133,7 @@ function renderClaim() {
     : (claimMode === 'new'
       ? `<div class="card regcard" id="regcard"><h2 style="margin-top:0">I'm new</h2><p class="small muted">Add your name to this session. The organizer can schedule you in the next round.</p>
         <label for="regname"><b>Your name</b></label><input id="regname" data-keep="regname" maxlength="30" autocomplete="nickname" autocapitalize="words" value="${esc(last)}" placeholder="First name and last initial">
-        <div class="row" style="margin-top:8px"><span class="small muted">For mixed pairing (optional)</span><div class="seg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-rg="${g}" aria-pressed="${regG === g}">${l}</button>`).join('')}</div></div>
+        <div class="row" style="margin-top:8px"><span class="small muted">For mixed pairing (optional)</span><div class="seg gseg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-rg="${g}" aria-pressed="${regG === g}">${l}</button>`).join('')}</div></div>
         <div class="ratingbox" id="regrating" style="margin-top:10px"><b>Your skill level</b> <span class="small muted">optional · NR = not rated · saved on this phone</span>${rpHTML('claim')}</div>
         <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
       : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
@@ -144,7 +145,7 @@ function renderClaim() {
   <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
   app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
   const jw = $('#justwatch'); if (jw && S.ended) jw.onclick = e => { e.preventDefault(); endClaim = false; render(); };
-  const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
+  const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; regG = profile().g; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
   const bk = $('#regback'); if (bk) bk.onclick = () => { claimMode = 'list'; render(); };
   app.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => { regG = b.dataset.rg; app.querySelectorAll('[data-rg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.rg === regG))); });
   rpBind(app, st => { const s = $('#claimrsum'); if (s) s.textContent = 'optional · ' + rpSummary(st); });
@@ -165,6 +166,7 @@ async function registerName(raw) {
     const r = await window.PLRemote.rpc('pl_register', { p_id: S.id, p_code: route.pcode, p_name: name, p_g: regG || null });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
     endClaim = false; historyBackfill(r.player);
+    saveProfileGender(regG);
     await pushMyRating('claim', r.token, r.name);
     claimMode = 'list'; regG = '';
     toast(`You're in as ${r.name}`);
@@ -454,8 +456,16 @@ const maxTag = id => { const m = maxOf(P(id)); return m == null ? '' : ` <span c
 const anyRated = () => !!(S && S.players && S.players.some(p => ratingOf(p, false) != null || ratingOf(p, true) != null));
 const rtg = id => { const sg = SINGLES(), v = ratingOf(P(id), sg); if (v == null && !anyRated()) return ''; return rtSpan(v, sg ? 'Singles' : 'Doubles'); };
 // The ratings a player picked live on this device so they follow them to new sessions (alongside the last name used).
-const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr) }; };
-const saveProfile = (dr, sr, name) => { const old = profile(); LS.set('pz-profile', { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr }); };
+// g = gender for mixed pairing ('M', 'F' or '' = not set), kept on this device like the ratings. Older profiles have no g.
+const gOf = v => (v === 'M' || v === 'F') ? v : '';
+const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr), g: gOf(p.g) }; };
+// g omitted (undefined) keeps the saved gender.
+const saveProfile = (dr, sr, name, g) => { const old = profile(); LS.set('pz-profile', { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr, g: g === undefined ? old.g : gOf(g) }); };
+// After picking a name from the list: if that roster entry has a gender and this device has none saved, remember it.
+const rememberGender = pid => { const g = gOf(P(pid).g); if (g && !profile().g) saveProfileGender(g); };
+const saveProfileGender = g => { const o = profile(); saveProfile(o.dr, o.sr, null, g); };
+// M / F / – gender picker (attr = the data attribute that identifies the buttons)
+const genderPickHTML = (attr, cur, label) => `<div class="seg gseg" role="group" aria-label="${label}">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" ${attr}="${g}" aria-pressed="${cur === g}">${l}</button>`).join('')}</div>`;
 // Picker state lives in memory (not the DOM) so screen refreshes never lose what someone is typing.
 const RPS = {};
 const rpState = (key, init) => (RPS[key] = RPS[key] || { dr: init.dr == null ? null : init.dr, sr: init.sr == null ? null : init.sr, drx: '', srx: '', dre: false, sre: false });
@@ -502,7 +512,18 @@ function myRatingCard(id) {
   return `<div id="myratingedit" class="ratingbox"><p class="small muted" style="margin:6px 0">Self-reported DUPR-style level, shown next to your name. NR = not rated. It is saved on this phone so it follows you to new sessions.</p>${rpHTML('me')}
   <div class="row" style="margin-top:8px"><button type="button" class="btn grow" id="ratesave">Save rating</button><button type="button" class="btn sec" id="ratecancel">Cancel</button></div></div>`;
 }
+// Gender on the "Playing as" card: saved on this phone only (it follows the player to new sessions and poll joins).
+function myGenderHTML() {
+  return `<div class="row small mygender" id="mygender"><span class="grow">Gender <span class="small muted">(for mixed pairing, optional, saved on this phone)</span></span>${genderPickHTML('data-myg', profile().g, 'Gender (optional)')}</div>`;
+}
+function bindMyGender() {
+  app.querySelectorAll('#mygender [data-myg]').forEach(b => b.onclick = () => {
+    saveProfileGender(b.dataset.myg);
+    app.querySelectorAll('#mygender [data-myg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.myg === profile().g)));
+  });
+}
 function bindMyRating() {
+  bindMyGender();
   const eb = $('#editrating'); if (eb) eb.onclick = () => { myEdit = true; delete RPS.me; render(); };
   const box = $('#myratingedit'); if (!box) return;
   rpBind(box);
@@ -556,7 +577,7 @@ function openMaxGames(pid) {
   };
   const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
-window.PLRating = { RQ, fmtRating, profile, saveProfile, rpState, rpHTML, rpBind, rpErr, RPS };
+window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
 // Formats offered for a game type (Discovery ladder is doubles only; the other three work for both; rotate means rotating partners in doubles, opponents in singles).
@@ -804,7 +825,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender
 
 // ---------- PLAYER VIEW
 function meCard(ps, myId) {
-  if (REMOTE) return myId ? `<div class="card playingas" id="playingas"><div class="row"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>${myRatingCard(myId)}</div>` : '';
+  if (REMOTE) return myId ? `<div class="card playingas" id="playingas"><div class="row"><span class="grow">Playing as <b>${nm(myId)}</b></span><button type="button" class="btn sec sm" id="switchme">Not you? Switch</button></div>${myRatingCard(myId)}${myGenderHTML()}</div>` : '';
   return `<div class="card row"><label for="mesel" class="grow"><b>I am</b></label><select id="mesel" class="grow"><option value="">— pick your name —</option>${ps.map(p => `<option value="${p.id}" ${p.id === myId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
 }
 // Players check themselves in and out, and leave early, from their own phone (live version; organizer setting

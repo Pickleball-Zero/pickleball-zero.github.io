@@ -122,11 +122,21 @@ function sessionRow(helpers, x) {
   const f = x.ended ? null : fitOf(x.poll, x);
   return `<div class="row minerow pollsessrow${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-fitstate="${f ? f.state : ''}"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span>${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
+// Gender saved on this device (profile), sent with the poll Join so the new roster entry gets it. null = not set.
+const profileGender = () => { const pr = window.PLRating && window.PLRating.profile(); return (pr && (pr.g === 'M' || pr.g === 'F')) ? pr.g : null; };
+const pollGenderHTML = () => { const cur = profileGender() || ''; return `<div class="row pgend" id="pollgender"><span class="small muted grow">Gender (for mixed pairing, optional, saved on this device)</span><div class="seg gseg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-pgend="${g}" aria-pressed="${cur === g}">${l}</button>`).join('')}</div></div>`; };
+function bindPollGender() {
+  if (!window.PLRating || !window.PLRating.saveGender) return;
+  h.app.querySelectorAll('#pollgender [data-pgend]').forEach(b => b.onclick = () => {
+    window.PLRating.saveGender(b.dataset.pgend);
+    h.app.querySelectorAll('#pollgender [data-pgend]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pgend === (profileGender() || ''))));
+  });
+}
 async function join(pid, sid, btn) {
   const r0 = resp(pid); if (!r0 || !r0.token) { h.toast('Answer the poll on this device first.'); return; }
   if (busy) return; busy = true; if (btn) btn.disabled = true;
   try {
-    const j = await rpc('pl_poll_register', { p_id: pid, p_token: r0.token, p_sid: sid, p_g: null });
+    const j = await rpc('pl_poll_register', { p_id: pid, p_token: r0.token, p_sid: sid, p_g: profileGender() });
     h.LS.set('pz-ptok-' + sid, j.token); h.LS.set('pz-me-' + sid, j.player); if (j.pcode) h.LS.set('pz-pcode-' + sid, j.pcode);
     h.LS.set('pz-last-name', j.name);
     try { // the skill level saved on this device follows the player into the new session (NR sends nothing)
@@ -268,10 +278,11 @@ function renderResponder() {
   <div class="row"><button class="btn grow" id="psave">${me ? 'Update my answer' : 'Send my hours'}</button></div>
   <p class="small muted">${j.responses} ${j.responses === 1 ? 'person has' : 'people have'} answered. Only the organizer sees everyone’s hours. Your answer is kept on this device so you can edit it.</p></div>
   <div class="card" id="pollrating"><h2 style="margin-top:0">Your skill level <span class="small muted">(optional)</span></h2>
-  <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}</div>
+  <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}${pollGenderHTML()}</div>
   ${me ? `<div class="card" id="pollsess"><h2 style="margin-top:0">Sessions from this poll</h2>${upcoming.length ? upcoming.map(s => respSessRow(s)).join('') : '<p class="small muted">No sessions yet. When the organizer picks a time, it shows up here and on your home screen.</p>'}</div>` : ''}`;
   countLine(); bindGrid(); bindMax();
   if (window.PLRating) window.PLRating.rpBind(h.app, st => { if (!window.PLRating.rpErr('poll')) window.PLRating.saveProfile(st.dr, st.sr); });
+  bindPollGender();
   h.$('#pclear').onclick = () => { sel = new Set(); dirty = true; renderResponderKeepName(); };
   h.$('#psave').onclick = saveResponse;
   h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; });

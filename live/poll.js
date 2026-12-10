@@ -535,7 +535,7 @@ function sessionInvite(name, date, time, sid, pcode, ev) {
   const link = abs(pcode ? h.sl(sid, 'p/' + pcode) : h.sl(sid)), E = window.PLEngine;
   const bits = [name, date ? h.fmtWhen(date, time) : '', ev && ev.loc ? ev.loc : '', ev && E ? E.playText({ settings: { gameType: ev.gt, format: ev.fmt } }) : ''].filter(Boolean);
   const rule = ev && E ? E.ruleText(ev.min, ev.max) : '';
-  return `${bits.join(' · ')}.${rule ? ' ' + rule + '.' : ''} Say if you’re going (pick your name or add it): ${link}`;
+  return `${bits.join(' · ')}.${rule ? ' ' + rule + '.' : ''} Join here (pick your name or add it): ${link}`;
 }
 async function refreshAdmin() { try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted) { P = k; lastSig = sig(k); renderAdmin(); } } catch (e) { } }
 async function createSession() {

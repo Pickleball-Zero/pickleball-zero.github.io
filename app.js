@@ -2117,16 +2117,41 @@ function aboutHTML() {
   return `<div class="card" id="setabout"><h2>ℹ️ About</h2><div class="row"><a class="btn sec" id="termslink" href="${esc(href)}"${ext ? ' target="_blank" rel="noopener"' : ''}>Terms of Use</a></div>
     <p class="small muted" id="appver" style="margin-bottom:0">Version ${esc(BUILD_V)}${bt ? ' · ' + esc(bt) : ''}</p></div>`;
 }
-function settingsHTML() { return profileCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + appearanceHTML() + aboutHTML(); }
+function dataInfoHTML() {
+  return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
+  <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
+  <h3>On this phone only</h3>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your profile (name, gender, skill level), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <h3>On your linked devices</h3>
+  <p>If you link devices (Your devices, above), the sessions, leagues and polls you organize, with their organizer links, are copied between them. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. Sessions you joined as a player or follow as a spectator are not copied; each device keeps its own. Your profile, Play History and theme are not copied either.</p>
+  <h3>On the server</h3>
+  <ul class="datalist"><li>Sessions: the name, date, location, players, games, scores and who is going. Anyone who has a session link can see it. That is how everyone's phones show the same session.</li>
+  <li>Poll answers: the name and free hours each person gave. The organizer sees them.</li>
+  <li>The encrypted copies above: the linked-devices copy and the online Play History backup, if you turn them on. Only a device that has your link or backup code can read them. Online history copies that nobody opens for a year are removed.</li></ul>
+  <h3>If you do not visit for a while</h3>
+  <p>Browsers can clear a website's saved data on their own. On iPhone, Safari clears it after about a week without a visit, unless the site was added to the Home Screen. Other browsers, such as Chrome on Android, normally keep it, but can clear it when the phone is running low on space. Adding the site to your Home Screen makes clearing less likely. Either way, an Export file or the online backup keeps your Play History safe.</p>
+  <h3>If you clear your cache or website data</h3>
+  <ul class="datalist"><li>Clearing only the cache (temporary files) normally keeps your lists and history. It removes the saved copy of the app that lets it open with no signal, and that copy is downloaded again the next time you are online.</li>
+  <li>Clearing website data (on iPhone, Clear History and Website Data; on Android, Cookies and site data) removes everything saved on this phone for this site: your session list and organizer links, the player you picked, your profile, your Play History, your backup code and your device link.</li>
+  <li>What stays: sessions and polls on the server, which anyone with their link can still open, and organizer links on any linked device. Your Play History can be restored from an Export file or with your backup code (Play History backup, above).</li></ul>
+  <p class="small muted">Before you clear anything: export your history, turn on the online backup, and link your other devices.</p>
+  <h3>Add this site to your Home Screen</h3>
+  <details class="datasteps" id="hs-iphone"><summary>iPhone</summary><ol><li>Open this page in Safari.</li><li>Tap the Share button (a square with an arrow pointing up).</li><li>Scroll down and tap Add to Home Screen, then tap Add.</li><li>Open the app from the new icon.</li></ol></details>
+  <details class="datasteps" id="hs-android"><summary>Android</summary><ol><li>Open this page in Chrome.</li><li>Tap the menu button (three dots).</li><li>Tap Add to Home screen (or Install app), then confirm.</li><li>Open the app from the new icon.</li></ol></details>
+  <p class="small muted">An app opened from the Home Screen keeps its own storage, separate from the browser, so it starts empty. Bring your Play History over with an Export file or your backup code, your organizer lists with Link another device, and open your player links again to rejoin sessions.</p>
+  </details></div>`;
+}
+function settingsHTML() { return profileCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + (window.PLHistory && window.PLHistory.settingsHTML ? window.PLHistory.settingsHTML() : '') + dataInfoHTML() + appearanceHTML() + aboutHTML(); }
 function bindSettings() {
   bindProfileCard();
+  if (window.PLHistory && window.PLHistory.bindSettings) window.PLHistory.bindSettings();
   document.querySelectorAll('[data-themepick]').forEach(b => b.onclick = () => { LS.set('pz-theme', b.dataset.themepick); applyTheme(); });
 }
 
 const TAB_KEY = 'pz-home-tab';
 const tabOk = t => HOME_TABS.some(x => x[0] === t);
 const tabAlias = t => t === 'devices' ? 'settings' : t; // the Devices tab became Settings (PP-54); old links and a saved tab still land on it
-function hashTab() { if (/^#\/history(\/restore)?\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
+function hashTab() { if (/^#\/history\/(restore|backup)\/?$/.test(location.hash)) return 'settings'; if (/^#\/history\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
 function storedTab() { try { const t = tabAlias(localStorage.getItem(TAB_KEY)); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
 function homeTabsBarHTML() {
   return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';

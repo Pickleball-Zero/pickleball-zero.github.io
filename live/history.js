@@ -746,29 +746,24 @@
   const wantRestore = () => location.hash === '#/history/restore';
   function listHTML() {
     const d = load(), list = sorted(d), st = stats(list);
-    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file and keep it somewhere safe.</p><div class="row"><button class="btn sm" id="histexp2" type="button">Export now</button><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
+    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file or turn on the online backup in Settings.</p><div class="row"><a class="btn sm" id="histexp2" href="#/history/backup">Open backup settings</a><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
     const rows = list.map(rowHTML).join('');
     const empty = '<p class="muted" id="histempty">No games on this device yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>' +
       '<div class="row hhacts"><a class="btn sec sm" href="#/history/restore" id="histrestore">Restore from backup code</a></div>';
     return '<div class="card" id="histpage"><h1>\u{1F4D2} Play History</h1>' +
-      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a></div></div>' + rem +
-      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || empty) + '</div>' +
-      '<div class="card"><div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
-      '<p class="small muted">' + (bkOn() ? 'Saved on this device and in your encrypted online copy.' : 'Saved only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p></div>' + bkCardHTML();
+      '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a><button class="btn sec" id="histbkopen" type="button">\u2601 Backup</button></div></div>' + rem +
+      '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || empty) + '</div>';
   }
   function bindList(restore) {
     H.$('#histadd').onclick = () => { location.hash = '#/history/add'; };
-    H.$('#histexp').onclick = exportFile; const e2 = H.$('#histexp2'); if (e2) e2.onclick = exportFile;
+    const bo = H.$('#histbkopen'); if (bo) bo.onclick = backupDialog;
     const later = H.$('#histlater'); if (later) later.onclick = () => { const x = load(); x.remindBase = pendingBackup(x); save(x); render(); };
-    const fi = H.$('#histfile'); fi.onchange = () => { if (fi.files && fi.files[0]) importFile(fi.files[0]).finally(() => { fi.value = ''; }); };
-    if (restore) { const dt = H.$('#hbrestore'), inp = H.$('#hbcode'); if (dt) { dt.open = true; dt.scrollIntoView({ block: 'center' }); if (inp) inp.focus({ preventScroll: true }); } }
-    bindBk(); const c = cfg(); if (c && !c.gone && !bkBusy && Date.now() - (c.at || 0) > 30000) bkSchedule(300);
   }
   // Called by the main screen after it has drawn the tabs: binds the list inside the History tab.
-  function bindHome() { if (inTab()) bindList(wantRestore()); }
+  function bindHome() { if (inTab()) bindList(); }
   // Redraws the list in the History tab in place. Does nothing when the tab panel is not on screen.
-  function refreshTab() { const pn = document.getElementById('panel-history'); if (!pn) return; pn.innerHTML = listHTML(); bindList(wantRestore()); }
+  function refreshTab() { const pn = document.getElementById('panel-history'); if (!pn) return; pn.innerHTML = listHTML(); bindList(); }
   function render() {
     if (location.hash === '#/history/add') return renderForm(null);
     if (location.hash === '#/history/names') return renderNames();
@@ -777,7 +772,7 @@
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
     if (m) return renderOne(m[1]);
-    refreshTab();
+    refreshTab(); refreshSettings();
   }
   function noteBox(id, label, note, ph) {
     return '<textarea class="histnote" id="' + id + '" rows="2" maxlength="1000" placeholder="' + H.esc(ph) + '" aria-label="' + H.esc(label) + '">' + H.esc((note && note.t) || '') + '</textarea>';
@@ -812,6 +807,38 @@
       if (!confirm('Delete \u201C' + (s.name || 'this session') + '\u201D from your Play History on this device? Its notes go too.')) return;
       const x = load(); x.sessions[sid] = { id: sid, del: Date.now() }; save(x); H.toast('Removed from your history.'); location.hash = '#/home/history';
     };
+  }
+
+  // ---------- Settings tab: Export / Import and the online backup (moved here from the History tab)
+  function settingsHTML() {
+    return '<div class="card" id="sethist"><h2>\u{1F4D2} Play History backup</h2>' +
+      '<p class="small muted">Your Play History is saved on this device. ' + (bkOn() ? 'It is also kept in your encrypted online copy.' : 'It stays only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p>' +
+      '<div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
+      bkCardHTML() + '</div>';
+  }
+  function bindSettings() {
+    const ex = H.$('#histexp'); if (!ex) return;
+    ex.onclick = exportFile;
+    const fi = H.$('#histfile'); fi.onchange = () => { if (fi.files && fi.files[0]) importFile(fi.files[0]).finally(() => { fi.value = ''; }); };
+    if (wantRestore()) { const dt = H.$('#hbrestore'), inp = H.$('#hbcode'); if (dt) { dt.open = true; dt.scrollIntoView({ block: 'center' }); if (inp) inp.focus({ preventScroll: true }); } }
+    else if (location.hash === '#/history/backup') { const c = H.$('#sethist'); if (c) c.scrollIntoView({ block: 'start' }); }
+    bindBk(); const c = cfg(); if (c && !c.gone && !bkBusy && Date.now() - (c.at || 0) > 30000) bkSchedule(300);
+  }
+  function refreshSettings() { const c = H.$ && H.$('#sethist'); if (!c) return; c.outerHTML = settingsHTML(); bindSettings(); }
+  // The small dialog on the History tab: backup status, and a way to the backup settings.
+  function backupDialog() {
+    const d = load(), n = pendingBackup(d), modal = H.$('#modal'); if (!modal) return;
+    const online = bkOn() ? 'Online backup is on. ' + bkStatusText() : 'Online backup is off. Your history is saved only on this device.';
+    const file = d.lastExport ? 'Last exported to a file: ' + ago(d.lastExport) + '.' : 'You have not exported a file yet.';
+    const more = n ? ' ' + n + ' session' + (n === 1 ? '' : 's') + ' added since then.' : '';
+    modal.hidden = false;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="hbdh"><h2 style="margin-top:0" id="hbdh">History backup</h2><p id="hbdstat">${H.esc(online)}</p><p class="small muted" id="hbdfile">${H.esc(file + more)}</p><p class="small muted">Export, Import and the online backup are in Settings.</p><div class="row"><button type="button" class="btn grow" id="hbdgo">Open backup settings</button><button type="button" class="btn sec" id="hbdclose">Close</button></div></div>`;
+    const close = () => { modal.hidden = true; modal.innerHTML = ''; modal.onclick = null; modal.onkeydown = null; };
+    modal.onclick = e => { if (e.target === modal) close(); };
+    modal.onkeydown = e => { if (e.key === 'Escape') close(); };
+    H.$('#hbdclose').onclick = close;
+    H.$('#hbdgo').onclick = () => { close(); location.hash = '#/history/backup'; };
+    H.$('#hbdgo').focus();
   }
   function exportFile() {
     const d = load(); const out = Object.assign({ app: 'pickleball-zero-history', v: 1, exported: Date.now(), sessions: d.sessions }, namesOut(d));
@@ -901,13 +928,13 @@
       '<p class="small muted">Enter the code from your other device. Its history is merged with what is on this device (nothing is duplicated; the newest notes are kept), and the two stay in sync.</p>' +
       '<div class="row"><input id="hbcode" class="grow" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="Backup code" maxlength="40"><button class="btn sec sm" id="hbgo" type="button">Restore</button></div>' +
       '<p class="small err" id="hberr" role="alert" hidden></p></details>';
-    if (!c) return '<div class="card" id="histbk"><h2>\u2601 Online backup</h2><p class="small muted">Keep an encrypted copy online so your history survives a cleared browser and follows you to your other devices. You get a backup code; only a device with the code can read the copy, not even the site owner.</p>' +
+    if (!c) return '<div class="bksec" id="histbk"><h3>\u2601 Online backup</h3><p class="small muted">Keep an encrypted copy online so your history survives a cleared browser and follows you to your other devices. You get a backup code; only a device with the code can read the copy, not even the site owner.</p>' +
       '<div class="row"><button class="btn sm" id="hbon" type="button">Turn on online backup</button></div>' + restore + '</div>';
     const fresh = c.fresh ? '<div class="warnbox" id="hbfresh"><p><b>Your backup code</b></p><p class="hbcode" id="hbfreshcode">' + H.esc(showCode(c.c)) + '</p><p class="small">Save this code somewhere safe (a password manager or a note). You need it to restore on another device. Without it, nobody can open the copy.</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button><button class="btn sm" id="hbsaved" type="button">I saved it</button></div></div>' : '';
     const btns = c.gone ? '<div class="row"><button class="btn sm" id="hbnew" type="button">Start a new online copy</button><button class="btn sec sm" id="hbsync" type="button">Try again</button><button class="btn sec sm" id="hboff" type="button">Turn off</button></div>'
       : '<div class="row"><button class="btn sec sm" id="hbsync" type="button">Sync now</button><button class="btn sec sm" id="hboff" type="button">Turn off on this device</button><button class="btn bad sm" id="hbdel" type="button">Delete online copy</button></div>' +
         (c.fresh ? '' : '<details class="small" id="hbshow"><summary>Show my backup code</summary><p class="hbcode" id="hbcodeshow">' + H.esc(showCode(c.c)) + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button></div>' + (H.qrImg ? H.qrImg(showCode(c.c), 150) : '') + '</details>');
-    return '<div class="card" id="histbk"><h2>\u2601 Online backup</h2>' + fresh + '<p class="small' + (c.err || c.gone ? ' warn' : ' muted') + '" id="hbstat" role="status">' + H.esc(bkStatusText()) + '</p>' + btns +
+    return '<div class="bksec" id="histbk"><h3>\u2601 Online backup</h3>' + fresh + '<p class="small' + (c.err || c.gone ? ' warn' : ' muted') + '" id="hbstat" role="status">' + H.esc(bkStatusText()) + '</p>' + btns +
       '<p class="small muted">Changes sync both ways with every device that uses this code. Copies not opened for a year are removed.</p>' + restore + '</div>';
   }
   async function copyCode() { const c = cfg(); if (!c) return; try { await navigator.clipboard.writeText(showCode(c.c)); H.toast('Backup code copied.'); } catch (e) { H.toast('Select the code and copy it.'); } }
@@ -966,5 +993,5 @@
     if (bkOn()) bkSchedule(1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkSchedule(800); });
   }
-  window.PLHistory = { init, record, render, isRoute, homeHTML, bindHome, load, save, mergeAll, stats, bkSync, normCode, analytics };
+  window.PLHistory = { init, record, render, isRoute, homeHTML, bindHome, settingsHTML, bindSettings, load, save, mergeAll, stats, bkSync, normCode, analytics };
 })();

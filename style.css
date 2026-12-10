@@ -518,3 +518,20 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 #setabout a.btn{display:inline-flex;align-items:center;text-decoration:none}
 #setprofile .rchip,#setprofile .rexact{min-height:44px}
 #setprofile .rchips{gap:6px}
+
+/* PP-54 (added): Play History backup card, data explanation, History backup dialog */
+#sethist .bksec{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}#sethist .bksec h3{margin:0 0 6px}
+#sethist .hbcode{overflow-wrap:anywhere}
+#sethist .row .btn.sm,#sethist details summary{min-height:44px}
+#sethist details summary{display:flex;align-items:center}
+#setdata{padding:0}.datainfo>summary{display:flex;align-items:center;gap:10px;min-height:56px;padding:12px 14px;font-size:21px;font-weight:800;cursor:pointer;list-style:none}
+.datainfo>summary::-webkit-details-marker{display:none}.datainfo>summary::after{content:"\25BE";margin-left:auto;font-size:18px;color:var(--muted)}.datainfo[open]>summary::after{content:"\25B4"}
+.datainfo>:not(summary){margin-left:14px;margin-right:14px}.datainfo>h3{margin-top:16px}.datainfo>p:last-child{margin-bottom:14px}
+.datalist{padding-left:20px;margin:6px 14px 6px 14px}.datalist li{margin:6px 0}
+.datasteps{border:1px solid var(--line);border-radius:10px;margin:8px 14px;padding:0 12px}.datasteps>summary{display:flex;align-items:center;min-height:48px;font-weight:700;cursor:pointer}.datasteps ol{margin:4px 0 12px;padding-left:22px}.datasteps li{margin:6px 0}
+#histbkopen{min-height:48px}
+#hbdgo,#hbdclose{min-height:48px}
+/* A dialog opened from a tab sits above the fixed tab bar, so its buttons are not covered */
+.modal{z-index:35}
+/* On the tab screens a toast shown at the top must not also be pinned to the bottom (it stretched to full height) */
+body.hometabbed .toast.hdr,body.hometabbed .toast.top{bottom:auto}

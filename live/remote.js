@@ -14,7 +14,7 @@ window.PL_REMOTE = true;
       r = await fetch(CFG.url + '/rest/v1/rpc/' + fn, { method: 'POST', cache: 'no-store', headers: { apikey: CFG.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
     } catch (e) { throw fail('No connection. Check your signal and try again.', 0); }
     let j = null; try { j = await r.json(); } catch (e) { }
-    if (!r.ok) throw fail((j && j.message) || ('Server error ' + r.status), r.status >= 500 ? 503 : 400);
+    if (!r.ok) throw fail((j && j.message) || ('Server error ' + r.status), r.status >= 500 ? 503 : 400, j && j.code ? { pgrst: j.code } : null);
     if (j && typeof j === 'object' && !Array.isArray(j) && j.error && !j.conflict) throw fail(j.error, j.status || 400, j);
     return j;
   }
@@ -54,7 +54,7 @@ window.PL_REMOTE = true;
       let s = freshDoc(name, !!body.demo);
       if (body.copyFrom) {
         const o = docOf(await getRow(body.copyFrom));
-        s.players = o.players.filter(x => !x.removed).map(x => Object.assign({}, x, { active: false }));
+        s.players = o.players.filter(x => !x.removed).map(x => { const c = Object.assign({}, x, { active: false }); delete c.rsvp; delete c.rsvpAt; delete c.upAt; return c; });
         s.teams = o.teams.slice(); s.courts = o.courts.slice(); s.settings = Object.assign({}, o.settings);
       }
       if (body.importState && typeof body.importState === 'object') {
@@ -78,6 +78,12 @@ window.PL_REMOTE = true;
       if (body.date && E().cleanDate(body.date)) { s.date = E().cleanDate(body.date); const t = E().cleanTime(body.time); if (t) s.time = t; }
       if (body.gameType === 'singles') s.settings = Object.assign({}, s.settings, { gameType: 'singles' });
       if (body.format && (E().FORMATS || []).includes(body.format)) s.settings = Object.assign({}, s.settings, { format: body.gameType === 'singles' && body.format === 'discovery' ? 'ladder' : body.format }); // Discovery ladder is doubles only
+      // Session details from the poll's Create a session card (PP-55): location, minimum and maximum players
+      if (body.loc || body.min || body.max) {
+        const e = {}, l = E().cleanLoc(body.loc), mn = E().normCount(body.min), mx = E().normCount(body.max);
+        if (l) e.loc = l; if (mn) e.min = mn; if (mx && (!mn || mx >= mn)) e.max = mx;
+        if (Object.keys(e).length) s.event = e;
+      }
       const j = await rpc('pl_create_session', { p_name: name, p_state: s });
       return { id: j.id, key: j.key };
     }

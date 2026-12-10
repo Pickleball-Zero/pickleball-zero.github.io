@@ -125,25 +125,27 @@ function renderClaim() {
   const btn = p => taken.has(p.id)
     ? `<button type="button" class="claimbtn taken" data-claim="${p.id}" disabled aria-disabled="true"><span class="cn">${esc(p.name)}</span> ${rtg(p.id)}<span class="pill">Taken</span></button>`
     : `<button type="button" class="claimbtn" data-claim="${p.id}"><span class="cn">${esc(p.name)}${p.self ? ' ' + VCHK : ''}</span> ${rtg(p.id)}</button>`;
-  const open = regOpen();
+  const open = regOpen() && !EVENT().cancelled;
   const last = LS.get('pz-last-name', '') || '';
+  const atF = ATT(), fullNote = PRESTART() && atF.max && atF.count >= atF.max ? '<p class="small warnbox" id="regfull">The session is full, so you join the waitlist. You move up automatically if someone drops out.</p>' : '';
   const rst = rpState('claim', profile());
   const rdet = `<details class="card ratingcard" id="claimrating" ${claimRatingOpen ? 'open' : ''}><summary><b>Your skill level</b> <span class="small muted" id="claimrsum">optional · ${rpSummary(rst)}</span></summary><p class="small muted" style="margin:6px 0">Self-reported DUPR-style level, shown next to your name. NR = not rated. It is saved on this phone and follows you to new sessions.</p>${rpHTML('claim')}</details>`;
   const reg = !open ? `<p class="small muted" id="regclosed">Not on the list? Ask the organizer to add you.</p>`
     : (claimMode === 'new'
-      ? `<div class="card regcard" id="regcard"><h2 style="margin-top:0">I'm new</h2><p class="small muted">Add your name to this session. The organizer can schedule you in the next round.</p>
+      ? `<div class="card regcard" id="regcard"><h2 style="margin-top:0">I'm new</h2><p class="small muted">Add your name to this session. ${PRESTART() ? 'Joining counts as Going.' : 'The organizer can schedule you in the next round.'}</p>${fullNote}
         <label for="regname"><b>Your name</b></label><input id="regname" data-keep="regname" maxlength="30" autocomplete="nickname" autocapitalize="words" value="${esc(last)}" placeholder="First name and last initial">
         <div class="row" style="margin-top:8px"><span class="small muted">For mixed pairing (optional)</span><div class="seg gseg" role="group" aria-label="Gender (optional)">${[['M', 'M'], ['F', 'F'], ['', '–']].map(([g, l]) => `<button type="button" data-rg="${g}" aria-pressed="${regG === g}">${l}</button>`).join('')}</div></div>
         <div class="ratingbox" id="regrating" style="margin-top:10px"><b>Your skill level</b> <span class="small muted">optional · NR = not rated · saved on this phone</span>${rpHTML('claim')}</div>
         <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
       : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
-  app.innerHTML = `<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">${S.ended ? 'This session has ended. Pick your name to see your games' + (window.PLHistory ? ' and save them to your Play History' : '') + '.' : 'Pick your name to see your games and enter your scores.'} Each name can be picked on one phone only.</p>
+  app.innerHTML = `${PRESTART() ? evCardHTML() : cancelBannerHTML()}<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">${S.ended ? 'This session has ended. Pick your name to see your games' + (window.PLHistory ? ' and save them to your Play History' : '') + '.' : 'Pick your name to see your games and enter your scores.'} Each name can be picked on one phone only.</p>
   ${claimMode === 'new' && open ? '' : rdet}
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
   ${reg}
   <div class="row" style="margin-top:12px"><a class="btn sec" id="justwatch" href="${sl(S.id)}">Just watching</a></div>
   <p class="small muted" style="margin-bottom:0">Picked the wrong name, or got a new phone? Ask the organizer to release your name.</p></div>`;
   app.querySelectorAll('.claimbtn:not(.taken)').forEach(b => b.onclick = () => claimName(b.dataset.claim));
+  bindEvCard();
   const jw = $('#justwatch'); if (jw && S.ended) jw.onclick = e => { e.preventDefault(); endClaim = false; render(); };
   const nb = $('#imnew'); if (nb) nb.onclick = () => { claimMode = 'new'; regG = profile().g; render(); const i = $('#regname'); if (i) { i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } } };
   const bk = $('#regback'); if (bk) bk.onclick = () => { claimMode = 'list'; render(); };
@@ -169,7 +171,8 @@ async function registerName(raw) {
     saveProfileGender(regG);
     await pushMyRating('claim', r.token, r.name);
     claimMode = 'list'; regG = '';
-    toast(`You're in as ${r.name}`);
+    let rs = null; if (PRESTART() && !EVENT().cancelled) { try { rs = await sendRsvp('going', true); } catch (e) { } }
+    toast(rs && rs.rsvp === 'wait' ? `You're in as ${r.name}. The session is full, so you're on the waitlist.` : `You're in as ${r.name}`, rs && rs.rsvp === 'wait' ? 5000 : 2600);
     await load();
   } catch (e) { toast((e && e.message) || 'Could not add your name.', 5000); load(); }
   finally { regBusy = false; }
@@ -812,8 +815,8 @@ function render() {
   const snap = snapshotInputs();
   const x = window.scrollX, y = window.scrollY, pin = pinScroll;
   if (route.view === 'tv') renderTV(); else if (route.view === 'print') renderPrint(); else if (route.view === 'admin') renderAdmin(); else if (route.view === 'watch') renderWatch(); else if (REMOTE && !me() && (!S.ended || endClaim)) renderClaim(); else renderPlayer();
-  if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate')) {
-    app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}</p>`);
+  if (S.date && (route.view === 'admin' || route.view === 'watch' || route.view === 'player') && !$('#sessdate') && !$('#evcard')) {
+    app.insertAdjacentHTML('afterbegin', `<p class="sessdate" id="sessdate"><span aria-hidden="true">📅</span> ${esc(fmtWhen(S.date, S.time))}${EVENT().loc ? ` <span class="sessloc">· 📍 ${esc(EVENT().loc)}</span>` : ''}</p>`);
   }
   { const pb = $('#playbar'); document.body.classList.toggle('hasbar', !!pb); toastSpot(); if (pb && pb.offsetHeight) document.documentElement.style.setProperty('--pbh', pb.offsetHeight + 'px'); }
   if (REMOTE && (route.view === 'admin' || route.view === 'player') && !$('#outboxwrap')) { const ob = outboxHTML(); if (ob) app.insertAdjacentHTML('afterbegin', `<div id="outboxwrap">${ob}</div>`); }
@@ -822,6 +825,118 @@ function render() {
 }
 let pendingRender = false;
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender) { pendingRender = false; render(); } }, 50));
+
+// ---------- SESSION DETAILS AND ATTENDANCE (PP-55)
+// Location, minimum and maximum players, the organizer's manual cancel, and Going / Can't before the first round.
+// The rules live in the shared engine (eventOf, attendance); a player's own answer goes through pl_session_rsvp (migration 024).
+// Before that migration is on the server, the same answer is sent as a check in / leave (pl_player_self, 020) and the
+// organizer's device applies the maximum and the waitlist.
+const EN = () => window.PLEngine;
+const EVENT = () => EN().eventOf(S);
+const ATT = () => EN().attendance(S);
+const PRESTART = () => !!(S && !S.ended && !STARTED());
+function cancelBannerHTML(org) {
+  if (!S || S.ended || !EVENT().cancelled) return '';
+  return `<div class="cancelban" id="cancelban" role="alert"><div class="grow"><b>Cancelled</b><span>${org ? 'Players see this session as cancelled. The site never sends messages, so let your group know yourself.' : 'The organizer cancelled this session.'}</span></div>${org ? '<button type="button" class="btn sec" data-act="uncancel">Undo cancel</button>' : ''}</div>`;
+}
+function attLine(at) {
+  if (at.status === 'cancelled') return '';
+  const bits = [`<b>${at.count}</b> going`];
+  const full = !!(at.max && at.count >= at.max);
+  if (at.need > 0) bits.push(`<span class="evneed">Needs ${at.need} more to be on</span>`);
+  else if (at.min && !full) bits.push('<span class="evon">On</span>');
+  if (full) bits.push(`<span class="evfull">Full</span>${at.wait.length ? ' · ' + at.wait.length + ' on the waitlist' : ''}`);
+  return bits.join(' · ');
+}
+function evCardHTML(extra) {
+  const e = EVENT(), at = ATT(), rule = EN().ruleText(e.min, e.max), when = S.date ? fmtWhen(S.date, S.time) : '';
+  return `${cancelBannerHTML()}<div class="card evcard noprint" id="evcard"><h2 class="evtitle">${esc(S.name)}</h2>
+  ${when ? `<p class="evline" id="evwhen"><span aria-hidden="true">📅</span> ${esc(when)}</p>` : ''}
+  ${e.loc ? `<p class="evline" id="evloc"><span aria-hidden="true">📍</span> <span class="evaddr">${esc(e.loc)}</span></p>` : ''}
+  <p class="evline" id="evplay"><span aria-hidden="true">🏓</span> ${esc(EN().playText(S))}</p>
+  ${rule ? `<p class="evline" id="evrule"><span aria-hidden="true">👥</span> ${esc(rule)}</p>` : ''}
+  ${e.cancelled ? '' : `<p class="evline evcount" id="evcount" aria-live="polite">${attLine(at)}</p>`}
+  ${e.loc ? `<div class="row"><button type="button" class="btn sec" id="evcopyloc">Copy address</button></div>` : ''}
+  ${extra || ''}</div>`;
+}
+function bindEvCard() { const b = $('#evcopyloc'); if (b) b.onclick = () => { const l = EVENT().loc; (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => toast('Address copied')).catch(() => prompt('Address:', l)); }; app.querySelectorAll('[data-rsvp]').forEach(x => x.onclick = () => rsvpAct(x.dataset.rsvp)); }
+// The player's own answer, inside the details card (player link, before the first round).
+function rsvpCardHTML(myId) {
+  if (!REMOTE || !myId || !PRESTART() || P(myId).name === '?' || EVENT().cancelled) return '';
+  const p = P(myId), r = EN().rsvpOf(p), at = ATT();
+  const msg = r === 'going' ? (p.upAt ? '<b>You’re in!</b> A spot opened up, so you moved up from the waitlist.' : '<b>You’re going.</b>')
+    : r === 'wait' ? `<b>You’re on the waitlist (#${at.wait.indexOf(p) + 1}).</b> If someone drops out, you move up automatically.`
+    : r === 'cant' ? '<b>You can’t make it.</b> Changed your mind? Tap Going.' : '<b>Are you going?</b>';
+  const full = r !== 'going' && r !== 'wait' && at.max && at.count >= at.max ? '<p class="small muted" style="margin:6px 0 0">The session is full, so Going puts you on the waitlist.</p>' : '';
+  return `<div class="rsvpbox" id="rsvpbox"><p id="rsvpstate" data-rsvp-state="${r}" style="margin:0 0 8px">${msg}</p><div class="rsvpbtns" role="group" aria-label="Are you going?"><button type="button" class="btn${r === 'going' || r === 'wait' ? '' : ' sec'}" data-rsvp="going" aria-pressed="${r === 'going' || r === 'wait'}">Going</button><button type="button" class="btn${r === 'cant' ? '' : ' sec'}" data-rsvp="cant" aria-pressed="${r === 'cant'}">Can’t</button></div>${full}</div>`;
+}
+let rsvpRpc = true, rsvpBusy = false; // rsvpRpc turns false once the server says it has no pl_session_rsvp (before migration 024)
+const noFn = e => !!(e && ((e.data && e.data.pgrst === 'PGRST202') || /could not find the function/i.test(e.message || '')));
+async function sendRsvp(status, quiet) {
+  const id = route.id, code = route.pcode || LS.get('pz-pcode-' + id, null), tok = LS.get('pz-ptok-' + id, null);
+  if (rsvpRpc) {
+    try { return await window.PLRemote.rpc('pl_session_rsvp', { p_id: id, p_code: code, p_token: tok, p_status: status }); }
+    catch (e) { if (!noFn(e)) throw e; rsvpRpc = false; }
+  }
+  if (quiet) return null;
+  const self = a => window.PLRemote.rpc('pl_player_self', { p_id: id, p_code: code, p_token: tok, p_action: a });
+  if (status === 'going') await self('in');
+  else { if (!P(me()).active) await self('in'); await self('leave'); }
+  return { ok: true, rsvp: status, fallback: true };
+}
+async function rsvpAct(st) {
+  if (rsvpBusy) return; rsvpBusy = true;
+  const at0 = ATT(), wasFull = !!(at0.max && at0.count >= at0.max);
+  try {
+    const r = await sendRsvp(st);
+    await load();
+    const now = EN().rsvpOf(P(me()));
+    toast(st === 'cant' ? 'Got it: you can’t make it.' : (r && r.fallback && wasFull) ? 'Saved. The session is full, so you go on the waitlist.' : now === 'wait' || (r && r.rsvp === 'wait') ? 'The session is full. You’re on the waitlist.' : 'You’re going', 4000);
+  } catch (e) { toast((e && e.message) || 'Could not save your answer.', 5000); if (e && e.status === 403) recheckClaim(); }
+  finally { rsvpBusy = false; }
+}
+// Organizer: the attendance summary on the Board, the lists on the Players tab, and the details on the Settings tab.
+function evWarnHTML(at) { return at.need > 0 ? `<div class="warnbox" id="evwarn">⚠ ${at.count} of ${at.min} going: this session needs ${at.need} more to be on. You decide whether to cancel.</div>` : ''; }
+function adminEventHTML() {
+  if (!PRESTART()) return '';
+  const e = EVENT(), at = ATT();
+  if (e.cancelled) return cancelBannerHTML(true);
+  if (!e.min && !e.max && !e.loc && !at.wait.length && !at.cant.length) return '';
+  const rule = EN().ruleText(e.min, e.max), sub = [rule ? esc(rule) : '', e.loc ? '📍 ' + esc(e.loc) : ''].filter(Boolean).join(' · ');
+  return `<div class="card evadmin" id="evadmin"><h2 style="margin-top:0">Attendance</h2><p class="evline" id="evadmincount">${attLine(at)}${at.cant.length ? ' · ' + at.cant.length + ' can’t' : ''}</p>${sub ? `<p class="small muted" style="margin:0 0 6px">${sub}</p>` : ''}${evWarnHTML(at)}<div class="row"><button type="button" class="btn sec" data-gotab="players">See who’s going</button><button type="button" class="btn bad" data-act="cancelsess">Cancel session</button></div></div>`;
+}
+function attendanceCard() {
+  if (!PRESTART()) return '';
+  const at = ATT(), e = EVENT();
+  const row = (p, k, i) => `<div class="row attrow" data-att="${p.id}" data-attk="${k}"><span class="grow">${k === 'wait' ? (i + 1) + '. ' : ''}${nmv(p.id)}</span><button type="button" class="btn sec" data-attchg="${p.id}" aria-label="Change the answer for ${esc(p.name)}">Change</button></div>`;
+  const sec = (k, title, list, open) => `<details class="attsec" id="att-${k}" ${open ? 'open' : ''}><summary><b>${title}</b> <span class="pill">${list.length}</span></summary>${list.map((p, i) => row(p, k, i)).join('') || '<p class="small muted">Nobody.</p>'}</details>`;
+  const rule = EN().ruleText(e.min, e.max);
+  return `${cancelBannerHTML(true)}<div class="card" id="attcard"><h2 style="margin-top:0">Attendance</h2><p class="evline">${attLine(at) || (at.count + ' going')}${rule ? ' · ' + esc(rule) : ''}</p>${evWarnHTML(at)}<p class="small muted">Before the first round, Going means checked in. Can’t and the waitlist are checked out. When a spot opens, the first person on the waitlist moves up automatically. Set the minimum and maximum on the Settings tab.</p>
+  ${sec('going', 'Going', at.going, true)}${sec('wait', 'Waitlist', at.wait, at.wait.length > 0)}${sec('cant', 'Can’t', at.cant, false)}${at.none.length ? sec('none', 'No answer', at.none, false) : ''}</div>`;
+}
+function openAttChange(pid) {
+  const p = P(pid), cur0 = EN().rsvpOf(p), at = ATT();
+  const modal = $('#modal'); modal.hidden = false;
+  const opt = (k, l) => `<button type="button" class="btn${cur0 === k ? '' : ' sec'} attopt" data-attset="${k}" aria-pressed="${cur0 === k}">${l}</button>`;
+  modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Answer for ${esc(p.name)}"><h2 style="margin-top:0">${esc(p.name)}</h2><p class="small muted">Change their answer.${at.max ? ' Max ' + at.max + ' players; ' + at.count + ' going now.' : ''}</p><div class="attopts">${opt('going', 'Going')}${opt('wait', 'Waitlist')}${opt('cant', 'Can’t')}${opt('none', 'No answer')}</div><div class="row" style="margin-top:12px"><button type="button" class="btn sec" id="attclose">Close</button></div></div>`;
+  const close = () => { modal.hidden = true; modal.innerHTML = ''; };
+  $('#attclose').onclick = close;
+  modal.querySelectorAll('[data-attset]').forEach(b => b.onclick = async () => {
+    const st = b.dataset.attset; if (st === cur0) { close(); return; }
+    let force = false;
+    if (st === 'going' && at.max && at.count >= at.max) { if (!confirm(`The session is full (${at.count} of ${at.max}). Put ${p.name} in anyway, over the maximum?`)) return; force = true; }
+    close();
+    try { await act({ type: 'setRsvp', pid, status: st, force }); } catch (e) { }
+  });
+}
+function evSettingsCard() {
+  const e = EVENT();
+  return `<div class="card" id="evsettings"><h2 style="margin-top:0">Location and players</h2>
+  <label for="evloc"><b>Location</b> <span class="small muted">(optional: an address or place)</span></label><input id="evloc" data-keep="evloc" maxlength="${EN().EV_LOC_MAX}" value="${esc(e.loc)}" placeholder="e.g. 100 Park Rd, courts 3–4" autocomplete="off" class="evinput">
+  <div class="row evcounts" style="margin-top:10px"><label class="grow">Minimum players <input type="number" id="evmin" data-keep="evmin" inputmode="numeric" min="2" max="120" value="${e.min || ''}" placeholder="None"></label><label class="grow">Maximum players <input type="number" id="evmax" data-keep="evmax" inputmode="numeric" min="2" max="120" value="${e.max || ''}" placeholder="None"></label></div>
+  <p class="small muted">Optional. Below the minimum, players see how many more are needed and you decide whether to cancel. At the maximum, later sign-ups join a waitlist and move up automatically when someone drops out.</p>
+  <div class="row"><button type="button" class="btn" data-act="saveEvent">Save details</button>${S.ended || STARTED() ? '' : (e.cancelled ? '<button type="button" class="btn sec" data-act="uncancel">Undo cancel</button>' : '<button type="button" class="btn bad" data-act="cancelsess">Cancel session</button>')}</div></div>`;
+}
 
 // ---------- PLAYER VIEW
 function meCard(ps, myId) {
@@ -946,18 +1061,20 @@ function renderPlayer() {
   const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
   let mine = myGamesHTML(myId, c, u);
   if (myId && P(myId).name !== '?' && !P(myId).active && !selfOn()) mine += `<div class="warnbox">You're checked out. Ask the organizer to check you in.</div>`;
+  const pre = PRESTART();
   app.innerHTML = `
   ${youreUpHTML(myId, c)}
+  ${pre ? evCardHTML(rsvpCardHTML(myId)) : cancelBannerHTML()}
   ${meCard(ps, myId)}
   ${mine}
-  ${selfCardHTML(myId)}
+  ${pre && REMOTE ? '' : selfCardHTML(myId)}
   ${podiumHTML()}
   ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores, player: true })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { me: myId })).join('')}</div>${sittingBox(u, 'Sitting next')}<p class="small muted">Up next can still change if people check in or out.</p>`) : ''}
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
   <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
   const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
-    const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating();
+    const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating(); bindEvCard();
   $('#sharebtn').onclick = sharePlayer;
 }
 async function sharePlayer() { const u = playerLink(); if (!u) { toast('The player link is not ready yet. Try again in a moment.'); return; } if (navigator.share) { try { await navigator.share({ title: S.name, text: 'Pickleball Zero: courts, scores and standings', url: u }); return; } catch (e) { } } copy(u); }
@@ -986,7 +1103,8 @@ function renderWatch() {
   const next = !u ? '' : nextPending(u)
     ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>`
     : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { watch: true })).join('')}</div>${sittingBox(u, 'Sitting next')}`;
-  app.innerHTML = `${watchBanner()}${podiumHTML()}${now}${next}<h2>Standings</h2><div class="card standings-watch">${standingsTable()}</div>${done.length ? `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { watch: true }, false)).join('')}` : ''}`;
+  app.innerHTML = `${watchBanner()}${PRESTART() ? evCardHTML() : cancelBannerHTML()}${podiumHTML()}${now}${next}<h2>Standings</h2><div class="card standings-watch">${standingsTable()}</div>${done.length ? `<h2>Earlier rounds</h2>${done.map(r => roundDetailsHTML(r, { watch: true }, false)).join('')}` : ''}`;
+  bindEvCard();
 }
 // ---------- SCORE MODAL
 function openScore(mid) {
@@ -1215,6 +1333,7 @@ function adminBoard() {
   else h += orgMeHTML();
   const hasResults = S.rounds.some(r => r.matches.some(m => m.status === 'final'));
   if (hasResults && !c) h += endSessionCard();
+  h += adminEventHTML();
   if (S.demo) h += `<div class="warnbox">This is a <b>demo session</b> with made-up names. Delete it on the Data tab when you're done exploring.</div>`;
   const todo = checklist();
   if (!c && !S.rounds.some(r => r.status === 'done')) {
@@ -1283,7 +1402,7 @@ function adminPlayers() {
   const cnt = g => ps.filter(p => p.active && p.g === g).length;
   const regCard = !REMOTE ? '' : `<div class="card" id="regsetting"><div class="row"><h2 class="grow" style="margin:0">Registration</h2><div class="seg" role="group" aria-label="Self-registration">${[[true, 'Open'], [false, 'Closed']].map(([v, l]) => `<button type="button" data-regopen="${v}" aria-pressed="${(S.settings.regOpen !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.regOpen !== false ? 'Open: people with the player link can tap “I’m new” to add their own name. They join the player pool for the next round.' : 'Closed: nobody can add a new name from the player link. People can still pick unclaimed names on the list.'} <span class="vchk" aria-hidden="true">✓</span> = claimed on a phone or self-registered.</p></div>`;
   const selfSet = !REMOTE ? '' : `<div class="card" id="selfsetting"><div class="row"><h2 class="grow" style="margin:0">Check in from phones</h2><div class="seg" role="group" aria-label="Players check in and out from their phone">${[[true, 'On'], [false, 'Off']].map(([v, l]) => `<button type="button" data-selfcheck="${v}" aria-pressed="${(S.settings.selfCheck !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.selfCheck !== false ? 'On: players can check themselves in and out on their own player page, and tap “Leaving after this round” if they have to go early. You see a note on the board.' : 'Off: only you can check players in and out.'}</p></div>`;
-  let h = regCard + selfSet + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
+  let h = attendanceCard() + regCard + selfSet + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
   const claimed = new Set(REMOTE ? (S.claimed || []) : []);
   const nClaimed = ps.filter(p => claimed.has(p.id)).length;
   h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span>${REMOTE ? `<span class="pill" id="claimcount">📱 ${nClaimed}/${ps.length} claimed</span>` : ''}</div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>
@@ -1340,6 +1459,7 @@ function adminSettings() {
   return `<div class="card"><h2 style="margin-top:0">Session</h2><div class="row"><input id="sname" data-keep="sname" value="${esc(S.name)}" aria-label="Session name" class="grow"><button class="btn sm" data-act="rename">Rename</button></div>
   <div class="row datebox" id="datebox" style="margin-top:10px"><label class="grow">Date <input type="date" id="sdate" data-keep="sdate" value="${esc(S.date || '')}"></label><label class="grow">Start time <input type="time" id="stime" data-keep="stime" step="900" value="${esc(S.time || '')}"></label></div>
   <div class="row"><button class="btn sm" data-act="setdate">Save date</button>${S.date ? '<button class="btn sec sm" data-act="cleardate">Clear date</button>' : ''}<span class="small muted grow">Optional. Shown on the session and on everyone's home list (Upcoming before it starts).</span></div></div>
+  ${evSettingsCard()}
   <div class="card"><h2 style="margin-top:0">Ranking</h2><label>Rank by ${sel('rankBy', [['wins', 'Wins (win %, default)'], ['points', 'Total points scored'], ['diff', 'Point differential']], rankBy())}</label><div class="row" style="margin-top:8px"><b>Standings</b>${perGamePicker()}</div>${perGameHint()}<p class="small muted">Points follow the person across partners. Ranking drives the standings, bonus rounds, medal seeding and the ladder's first round. A change applies immediately, including after the session ends.</p>${rankBy() !== 'wins' ? `<p class="small" id="equalhint">${S.settings.winBy === 1 && !S.settings.timeCapMin ? 'Games are equal length (win by 1, no time cap): good for points.' : 'Points are fairest when every game is the same length.'} ${S.settings.winBy === 1 && !S.settings.timeCapMin ? '' : '<button class="btn sec sm" data-act="equalGames">Use equal-length games</button>'}</p>` : ''}</div>
   <div class="card" id="gametypecard"><h2 style="margin-top:0">Game type</h2>${gameTypeSeg('gtsettings')}<p class="small muted">${SINGLES() ? 'Singles: one player per side, one match per court. Odd players or more players than courts get byes, rotated fairly.' : 'Doubles: two players per side.'}</p></div>
   <div class="card"><h2 style="margin-top:0">Format</h2><label>Regular rounds ${sel('format', fmtOptions(SINGLES() ? 'singles' : 'doubles'), fmtNow())}</label><p class="small muted">You can change this mid-session; it only affects rounds that haven’t started. Court order for the ladder is on the Courts tab.</p></div>${ladderOptsCards()}
@@ -1503,6 +1623,8 @@ function bindAdmin() {
     try { await act({ type: 'settings', settings: { gameType: gt } }); } catch (e) { }
   });
   app.querySelectorAll('[data-act]').forEach(b => b.onclick = () => adminAct(b.dataset.act, b));
+  app.querySelectorAll('[data-gotab]').forEach(b => b.onclick = () => { tab = b.dataset.gotab; LS.set('pz-tab', tab); render(); window.scrollTo(0, 0); });
+  app.querySelectorAll('[data-attchg]').forEach(b => b.onclick = () => openAttChange(b.dataset.attchg));
   app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => act({ type: 'setNextMode', mode: b.dataset.mode }));
   const chOn = $('#champon'); if (chOn) chOn.onchange = () => act({ type: 'settings', settings: { champOn: chOn.checked } });
   const chW = $('#champwins'); if (chW) chW.onchange = () => act({ type: 'settings', settings: { champWins: +chW.value } });
@@ -1568,6 +1690,15 @@ async function adminAct(k) {
       case 'rename': await act({ type: 'rename', name: $('#sname').value }); break;
       case 'setdate': { const d = $('#sdate').value; if (!d) { toast('Pick a date first.'); break; } await act({ type: 'setDate', date: d, time: $('#stime').value || null }); break; }
       case 'cleardate': await act({ type: 'setDate', date: null }); break;
+      case 'saveEvent': {
+        const mn = $('#evmin').value.trim(), mx = $('#evmax').value.trim();
+        const bad = v => v !== '' && EN().normCount(v) === undefined;
+        if (bad(mn) || bad(mx)) { toast('Player counts must be whole numbers from 2 to 120, or blank.', 4500); break; }
+        if (mn && mx && +mn > +mx) { toast('The minimum can’t be more than the maximum.', 4500); break; }
+        await act({ type: 'setEvent', loc: $('#evloc').value, min: mn || null, max: mx || null }); break;
+      }
+      case 'cancelsess': if (confirm('Cancel this session? Everyone with the link sees a red Cancelled banner. The site never sends messages, so let your group know yourself. You can undo this.')) { await act({ type: 'cancelSession', on: true }); toast('Session cancelled', 3000); } break;
+      case 'uncancel': await act({ type: 'cancelSession', on: false }); toast('The session is back on', 3000); break;
       case 'saveSettings': await act({ type: 'settings', settings: { gameTo: +$('#gameTo').value, winBy: +$('#winBy').value, timeCapMin: +$('#timeCapMin').value, autoAdvance: $('#autoAdvance').checked, allowPlayerScores: $('#allowPlayerScores').checked, preferMixed: $('#preferMixed').checked, medalCounts: $('#medalCounts').checked, smallCourt: $('#smallCourt').value, format: $('#format').value, rankBy: $('#rankBy').value, bestOf: +$('#bestOf').value, bestOfMedal: +$('#bestOfMedal').value } }); break;
       case 'endSession': if (confirm('End this session? Unplayed rounds (including any with no scores) will be removed. Standings will use the completed rounds. You can still change how players are ranked, or reopen later.')) { await act({ type: 'endSession' }); tab = 'board'; LS.set('pz-tab', tab); window.scrollTo(0, 0); } break;
       case 'reopen': await act({ type: 'reopen' }); toast('Session reopened'); break;

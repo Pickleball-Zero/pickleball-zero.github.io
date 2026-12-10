@@ -103,6 +103,30 @@ function homeRow(x, state) {
     : (org ? `<a class="btn sm" href="${pl(x.id, x.key)}">Open poll</a><a class="btn sec sm" href="${pl(x.id)}">My hours</a>${rm}` : `<a class="btn sm" href="${pl(x.id)}">My hours</a>${rm}`);
   return `<div class="row minerow pollrow" data-pid="${h.esc(x.id)}" data-prole="${org ? 'organizer' : 'responder'}"><span class="grow"><a class="mineopen" href="${org ? pl(x.id, x.key) : pl(x.id)}"><b class="ptitle${isUntitled(x.name) ? ' untitled' : ''}">${h.esc(titleOf(x.name))}</b></a> <span class="pill role-${org ? 'organizer' : 'player'}">${org ? 'Organizer' : 'Responder'}</span> <span class="pill">Poll</span><br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
+// Session details on the cards poll responders and the organizer see (PP-55): location, how many are going and a status.
+// Migration 024 adds them to the poll's session rows (s.ev); before that they are read from the session itself.
+const EVC = new Map();
+function evOfState(st) {
+  const E = window.PLEngine; if (!E || !st) return null;
+  const e = E.eventOf(st), a = E.attendance(st);
+  return { loc: e.loc, min: e.min, max: e.max, cancelled: e.cancelled, going: a.count, wait: a.wait.length, gt: (st.settings || {}).gameType || 'doubles', fmt: (st.settings || {}).format || 'rotate' };
+}
+const evFor = s => (s && s.ev) || (s && EVC.has(s.sid) ? EVC.get(s.sid).ev : null);
+async function loadEv(list) {
+  const need = (list || []).filter(s => s && s.status === 'ok' && !s.ev && !s.ended && !(EVC.has(s.sid) && Date.now() - EVC.get(s.sid).at < 30000)).slice(0, 12);
+  if (!need.length) return false;
+  await Promise.all(need.map(async s => { try { const row = await rpc('pl_get_session', { p_id: s.sid }); if (row && row.state) EVC.set(s.sid, { at: Date.now(), ev: evOfState(row.state) }); } catch (e) { } }));
+  return true;
+}
+function evLine(s) {
+  const e = evFor(s); if (!e || s.ended) return '';
+  const need = e.min ? Math.max(0, e.min - e.going) : 0;
+  const pill = e.cancelled ? '<span class="pill cancelled" data-evstate="cancelled">Cancelled</span>'
+    : s.started ? '' : need > 0 ? `<span class="pill warn" data-evstate="short">Needs ${need} more</span>`
+    : (e.max && e.going >= e.max) ? '<span class="pill" data-evstate="full">Full</span>' : e.min ? '<span class="pill ok" data-evstate="on">On</span>' : '';
+  const bits = [e.loc ? '📍 ' + h.esc(e.loc) : '', e.cancelled || s.started ? '' : e.going + ' going' + (e.max ? ' of ' + e.max : '')].filter(Boolean);
+  return bits.length || pill ? `<br><span class="small muted evsub">${bits.join(' · ')}</span>${pill ? ' ' + pill : ''}` : '';
+}
 function homeHTML() {
   const mine = h.LS.get('pz-polls', []);
   return `<div class="card" id="pollcard"><h2 style="margin-top:0">Find a time</h2><p class="small muted">Ask your group which hours they are usually free, see the best time on a heatmap, then create a session for that time. Reuse the same poll every month.</p>
@@ -118,9 +142,9 @@ function homeSessions() {
 function sessionRow(helpers, x) {
   h = helpers || h;
   const when = x.date ? h.fmtWhen(x.date, x.time, true) : '';
-  const canJoin = !x.ended && x.regOpen !== false;
+  const canJoin = !x.ended && x.regOpen !== false && !((evFor(x) || {}).cancelled);
   const f = x.ended ? null : fitOf(x.poll, x);
-  return `<div class="row minerow pollsessrow${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-fitstate="${f ? f.state : ''}"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span>${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
+  return `<div class="row minerow pollsessrow${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-fitstate="${f ? f.state : ''}"><span class="grow"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) : ''}</span>${evLine(x)}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
 // Gender saved on this device (profile), sent with the poll Join so the new roster entry gets it. null = not set.
 const profileGender = () => { const pr = window.PLRating && window.PLRating.profile(); return (pr && (pr.g === 'M' || pr.g === 'F')) ? pr.g : null; };
@@ -145,7 +169,8 @@ async function join(pid, sid, btn) {
     } catch (e) { }
     const x = h.LS.get('pz-pollsess', []).find(y => y.sid === sid) || {};
     h.rememberSession(sid, null, x.name || 'Session', 'player', j.pcode || null, { date: x.date, time: x.time, ended: x.ended, started: x.started });
-    h.toast('You’re in as ' + j.name, 3000);
+    let rs = null; if (j.pcode) { try { rs = await rpc('pl_session_rsvp', { p_id: sid, p_code: j.pcode, p_token: j.token, p_status: 'going' }); } catch (e) { } }
+    h.toast(rs && rs.rsvp === 'wait' ? 'You’re in as ' + j.name + '. The session is full, so you’re on the waitlist.' : 'You’re in as ' + j.name, rs && rs.rsvp === 'wait' ? 5000 : 3000);
     h.go(j.pcode ? h.sl(sid, 'p/' + j.pcode) : h.sl(sid));
   } catch (e) { h.toast((e && e.message) || 'Could not join.', 5000); }
   finally { busy = false; if (btn) btn.disabled = false; }
@@ -179,6 +204,8 @@ async function refreshHome() {
     if (ok.length) { const c = await rpc('pl_poll_counts', { p_ids: ok }); for (const r of (c && c.rows) || []) { const it = l.find(x => x.id === r.id); if (it && typeof r.responses === 'number') it.responses = r.responses; } }
   } catch (e) { }
   h.LS.set('pz-polls', l);
+  try { await loadEv(sess); } catch (e) { }
+  sess = sess.map(s => { const e = evFor(s); return e && !s.ev ? Object.assign({}, s, { ev: e }) : s; });
   h.LS.set('pz-pollsess', sess);
   const card = h.$('#pollcard'); if (card) { card.outerHTML = homeHTML(); bindHomeNoRefresh(); }
   h.rerenderHomeList();
@@ -258,17 +285,23 @@ async function bootResponder() {
   if (R !== r0) return;
   if (!j || j.deleted || j.error) { if (j && j.deleted) forget(r0.id); h.setHeader(''); h.app.innerHTML = goneHTML(j); return; }
   P = j; h.setHeader(titleOf(j.name));
+  if (j.me) loadEv(j.sessions).then(ch => { if (ch && P === j && R === r0 && !dirty && !editing() && h.$('#pollsess')) h.$('#pollsess').outerHTML = sessCardHTML(); bindSessRows(); }).catch(() => { });
   if (tok && !j.me) h.LS.set('pz-presp-' + R.id, null);
   if (j.me) { remember(R.id, null, j.name, 'responder'); sel = new Set(j.me.slots || []); maxSel = C().normMax(j.me.max); saveMySlots(R.id, j.me.slots); }
   renderResponder();
 }
+function sessCardHTML() {
+  const j = P, me = j && j.me; if (!me) return '';
+  const sess = (j.sessions || []).filter(s => s.status === 'ok');
+  const fr = s => { const f = !s.ended ? fitOf(R.id, s, me.slots) : null; return f && f.state === 'whole' ? 0 : 1; };
+  const upcoming = sess.filter(s => h.sessionBucket(s) !== 'previous').map((s, i) => [s, i]).sort((a, b) => (fr(a[0]) - fr(b[0])) || (a[1] - b[1])).map(x => x[0]);
+  return `<div class="card" id="pollsess"><h2 style="margin-top:0">Sessions from this poll</h2>${upcoming.length ? upcoming.map(s => respSessRow(s)).join('') : '<p class="small muted">No sessions yet. When the organizer picks a time, it shows up here and on your home screen.</p>'}</div>`;
+}
+function bindSessRows() { h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; }); }
 function renderResponder() {
   const j = P; const me = j.me;
   if (window.PLRating) window.PLRating.rpState('poll', window.PLRating.profile());
   const nameV = me ? me.name : (h.LS.get('pz-last-name', '') || '');
-  const sess = (j.sessions || []).filter(s => s.status === 'ok');
-  const fr = s => { const f = me && !s.ended ? fitOf(R.id, s, me.slots) : null; return f && f.state === 'whole' ? 0 : 1; };
-  const upcoming = sess.filter(s => h.sessionBucket(s) !== 'previous').map((s, i) => [s, i]).sort((a, b) => (fr(a[0]) - fr(b[0])) || (a[1] - b[1])).map(x => x[0]);
   h.app.innerHTML = `<div class="card" id="pollresp"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
   <p>Tap the hours you’re <b>usually free</b> to play. Drag to mark several at once. ${me ? 'You can change your answer anytime on this device.' : ''}</p>
   <label>Your name <input id="pname" data-keep="pname" maxlength="30" value="${h.esc(nameV)}" autocomplete="name" placeholder="First name and last initial"></label>
@@ -279,7 +312,7 @@ function renderResponder() {
   <p class="small muted">${j.responses} ${j.responses === 1 ? 'person has' : 'people have'} answered. Only the organizer sees everyone’s hours. Your answer is kept on this device so you can edit it.</p></div>
   <div class="card" id="pollrating"><h2 style="margin-top:0">Your skill level <span class="small muted">(optional)</span></h2>
   <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}${pollGenderHTML()}</div>
-  ${me ? `<div class="card" id="pollsess"><h2 style="margin-top:0">Sessions from this poll</h2>${upcoming.length ? upcoming.map(s => respSessRow(s)).join('') : '<p class="small muted">No sessions yet. When the organizer picks a time, it shows up here and on your home screen.</p>'}</div>` : ''}`;
+  ${me ? sessCardHTML() : ''}`;
   countLine(); bindGrid(); bindMax();
   if (window.PLRating) window.PLRating.rpBind(h.app, st => { if (!window.PLRating.rpErr('poll')) window.PLRating.saveProfile(st.dr, st.sr); });
   bindPollGender();
@@ -306,9 +339,9 @@ function renderResponderKeepName() { const v = h.$('#pname') ? h.$('#pname').val
 function respSessRow(s) {
   const joined = !!h.LS.get('pz-ptok-' + s.sid, null);
   const pc = s.pcode || h.LS.get('pz-pcode-' + s.sid, null);
-  const open = joined && pc ? `<a class="btn sm" href="${h.sl(s.sid, 'p/' + pc)}">Open</a>` : (!s.ended && s.regOpen !== false ? `<button class="btn sm" data-pjoin="${h.esc(s.sid)}">Join</button>` : '');
+  const open = joined && pc ? `<a class="btn sm" href="${h.sl(s.sid, 'p/' + pc)}">Open</a>` : (!s.ended && s.regOpen !== false && !((evFor(s) || {}).cancelled) ? `<button class="btn sm" data-pjoin="${h.esc(s.sid)}">Join</button>` : '');
   const f = s.ended ? null : fitOf(R.id, s, P && P.me ? P.me.slots : null);
-  return `<div class="row minerow${fitCls(f)}" data-psid="${h.esc(s.sid)}" data-fitstate="${f ? f.state : ''}"><span class="grow"><b>${h.esc(s.name)}</b>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span>${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${open}<a class="btn sec sm" href="${h.sl(s.sid)}">Spectator view</a></span></div>`;
+  return `<div class="row minerow${fitCls(f)}" data-psid="${h.esc(s.sid)}" data-fitstate="${f ? f.state : ''}"><span class="grow"><b>${h.esc(s.name)}</b>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span>${evLine(s)}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${open}<a class="btn sec sm" href="${h.sl(s.sid)}">Spectator view</a></span></div>`;
 }
 async function saveResponse() {
   const b = h.$('#psave'); const name = h.cleanName(h.$('#pname').value, 30);
@@ -352,7 +385,7 @@ async function bootAdmin() {
     try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted && sig(k) !== lastSig && !editing()) { P = k; lastSig = sig(k); renderAdmin(); } } catch (e) { }
   }, 15000);
 }
-const sig = j => JSON.stringify([j.version, j.name, j.minPlayers, (j.list || []).map(r => [r.rid, r.updated]), (j.sessions || []).map(s => [s.sid, s.name, s.date, s.time, s.ended])]);
+const sig = j => JSON.stringify([j.version, j.name, j.minPlayers, (j.list || []).map(r => [r.rid, r.updated]), (j.sessions || []).map(s => [s.sid, s.name, s.date, s.time, s.ended, s.ev || null])]);
 const editing = () => { const a = document.activeElement; return !!(a && h.app.contains(a) && a.matches('input,select,textarea')); };
 function bestText(best, min) {
   if (!best) return `<p class="muted" id="pbest">No 2-hour block works for anyone yet. Share the link and check back.</p>`;
@@ -417,7 +450,7 @@ function bindFree() {
   };
 }
 function renderAdmin() {
-  const keep = h.$('#psname') && R && P && h.$('#pollcreate') ? { n: h.$('#psname').value, d: h.$('#psdate').value, t: h.$('#pstime').value, f: h.$('#psfmt').value } : null;
+  const keep = h.$('#psname') && R && P && h.$('#pollcreate') ? { n: h.$('#psname').value, d: h.$('#psdate').value, t: h.$('#pstime').value, f: h.$('#psfmt').value, l: h.$('#psloc').value, mn: h.$('#psmin').value, mx: h.$('#psmax').value } : null;
   const j = P; const list = j.list || []; const c = counts(list); const max = Math.max(0, ...c);
   const best = bestBlock(list, 2); const min = j.minPlayers || 4;
   const link = abs(pl(j.id));
@@ -446,11 +479,14 @@ function renderAdmin() {
   <div class="row"><button type="button" class="btn sec sm" id="psfree">Who’s free then?</button></div>
   <div class="row gametype" id="psgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-psgt="doubles" aria-pressed="${psGT !== 'singles'}">Doubles</button><button type="button" data-psgt="singles" aria-pressed="${psGT === 'singles'}">Singles</button></div></div>
   <label>Format <select id="psfmt">${fmtOpt.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+  <label>Location <span class="small muted">(optional: an address or place)</span> <input id="psloc" maxlength="120" placeholder="e.g. 100 Park Rd, courts 3–4" autocomplete="off"></label>
+  <div class="row pscounts"><label class="grow">Minimum players <input type="number" id="psmin" inputmode="numeric" min="2" max="120" value="${min || ''}" placeholder="None"></label><label class="grow">Maximum players <input type="number" id="psmax" inputmode="numeric" min="2" max="120" placeholder="None"></label></div>
+  <p class="small muted">Optional. The minimum starts at your target. Below it, players see how many more are needed and you decide whether to cancel. At the maximum, later sign-ups join a waitlist.</p>
   <div class="row"><button class="btn grow" id="pscreate">Create session</button></div>
   ${lastInvite ? `<div id="psinvitebox"><label>Session invite text <textarea id="psinvite" rows="3" readonly>${h.esc(lastInvite)}</textarea></label><div class="row"><button class="btn sm" id="pcopysinvite">Copy session invite</button></div></div>` : ''}</div>
   <div class="card" id="pollsessions"><h2 style="margin-top:0">Sessions from this poll</h2>${sess.length ? sess.map(s => adminSessRow(s)).join('') : '<p class="small muted">None yet.</p>'}</div>
   <div class="card"><h2 style="margin-top:0">Delete poll</h2><p class="small muted">Removes the poll and everyone’s answers. Sessions created from it are not deleted.</p><button class="btn bad sm" id="pdel">Delete poll</button></div>`;
-  if (keep) { h.$('#psname').value = keep.n; h.$('#psdate').value = keep.d; h.$('#pstime').value = keep.t; if ([...h.$('#psfmt').options].some(o => o.value === keep.f)) h.$('#psfmt').value = keep.f; }
+  if (keep) { h.$('#psname').value = keep.n; h.$('#psdate').value = keep.d; h.$('#pstime').value = keep.t; if ([...h.$('#psfmt').options].some(o => o.value === keep.f)) h.$('#psfmt').value = keep.f; h.$('#psloc').value = keep.l || ''; h.$('#psmin').value = keep.mn || ''; h.$('#psmax').value = keep.mx || ''; }
   h.app.querySelectorAll('#pheat .pc.heat').forEach(el => el.onclick = () => { const s = +el.dataset.slot; openFree({ day: Math.floor(s / NH), start: (H0 + s % NH) * 60, src: 'cell' }); });
   h.$('#psfree').onclick = () => fromCreate(false);
   ['#psdate', '#pstime'].forEach(q => h.$(q).addEventListener('change', () => { if (fsel && fsel.src === 'create') fromCreate(true); }));
@@ -481,7 +517,8 @@ function renderAdmin() {
     if (!confirm('Take this session off the poll? Responders stop seeing it on their home screen. The session itself is not deleted.')) return;
     try { await rpc('pl_poll_remove_session', { p_id: R.id, p_key: R.key, p_sid: b.dataset.psrm }); await refreshAdmin(); } catch (e) { h.toast(e.message, 5000); }
   });
-  h.app.querySelectorAll('[data-psinv]').forEach(b => b.onclick = () => { const s = sess.find(x => x.sid === b.dataset.psinv); if (s) h.copy(sessionInvite(s.name, s.date, s.time, s.sid, s.pcode)); });
+  h.app.querySelectorAll('[data-psinv]').forEach(b => b.onclick = () => { const s = sess.find(x => x.sid === b.dataset.psinv); if (s) h.copy(sessionInvite(s.name, s.date, s.time, s.sid, s.pcode, evFor(s))); });
+  if (sess.some(s => s.status === 'ok' && !evFor(s) && !s.ended)) { const p0 = P; loadEv(sess).then(ch => { if (ch && P === p0 && !editing()) renderAdmin(); }).catch(() => { }); }
   h.$('#pscreate').onclick = createSession;
   h.app.querySelectorAll('[data-psgt]').forEach(b => b.onclick = () => { psGT = b.dataset.psgt; renderAdmin(); const nb = h.$(`[data-psgt="${psGT}"]`); if (nb) nb.focus(); });
   h.$('#pdel').onclick = async () => {
@@ -492,11 +529,13 @@ function renderAdmin() {
 function adminSessRow(s) {
   const mine = h.LS.get('pz-mine', []).find(x => x.id === s.sid && x.key);
   if (s.status !== 'ok') return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow minerow-gone">Session removed</span><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></div>`;
-  return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow"><b>${h.esc(s.name)}</b> ${s.ended ? '<span class="pill">Ended</span>' : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span></span><span class="mineacts">${mine ? `<a class="btn sm" href="${h.sl(s.sid, 'admin', mine.key)}">Organize</a>` : ''}${s.date && C().minOfTime(s.time) != null && C().dayOfDate(s.date) != null ? `<button class="btn sec sm" data-psfree="${h.esc(s.sid)}">Who’s free</button>` : ''}<button class="btn sec sm" data-psinv="${h.esc(s.sid)}">Copy invite</button><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></span></div>`;
+  return `<div class="row minerow" data-psid="${h.esc(s.sid)}"><span class="grow"><b>${h.esc(s.name)}</b> ${s.ended ? '<span class="pill">Ended</span>' : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span>${evLine(s)}</span><span class="mineacts">${mine ? `<a class="btn sm" href="${h.sl(s.sid, 'admin', mine.key)}">Organize</a>` : ''}${s.date && C().minOfTime(s.time) != null && C().dayOfDate(s.date) != null ? `<button class="btn sec sm" data-psfree="${h.esc(s.sid)}">Who’s free</button>` : ''}<button class="btn sec sm" data-psinv="${h.esc(s.sid)}">Copy invite</button><button class="btn sec sm" data-psrm="${h.esc(s.sid)}">Take off poll</button></span></div>`;
 }
-function sessionInvite(name, date, time, sid, pcode) {
-  const link = abs(pcode ? h.sl(sid, 'p/' + pcode) : h.sl(sid));
-  return `${name}${date ? ' · ' + h.fmtWhen(date, time) : ''}. Join here (pick your name or add it): ${link}`;
+function sessionInvite(name, date, time, sid, pcode, ev) {
+  const link = abs(pcode ? h.sl(sid, 'p/' + pcode) : h.sl(sid)), E = window.PLEngine;
+  const bits = [name, date ? h.fmtWhen(date, time) : '', ev && ev.loc ? ev.loc : '', ev && E ? E.playText({ settings: { gameType: ev.gt, format: ev.fmt } }) : ''].filter(Boolean);
+  const rule = ev && E ? E.ruleText(ev.min, ev.max) : '';
+  return `${bits.join(' · ')}.${rule ? ' ' + rule + '.' : ''} Say if you’re going (pick your name or add it): ${link}`;
 }
 async function refreshAdmin() { try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted) { P = k; lastSig = sig(k); renderAdmin(); } } catch (e) { } }
 async function createSession() {
@@ -504,15 +543,19 @@ async function createSession() {
   const name = h.cleanName(h.$('#psname').value, 40) || (isUntitled(P.name) ? 'Session' : P.name.slice(0, 40));
   const date = h.$('#psdate').value, time = h.$('#pstime').value || null, format = h.$('#psfmt').value;
   if (!date) { h.toast('Pick a date.'); return; }
+  const E = window.PLEngine, loc = E.cleanLoc(h.$('#psloc').value), mnT = h.$('#psmin').value.trim(), mxT = h.$('#psmax').value.trim();
+  const mn = E.normCount(mnT), mx = E.normCount(mxT);
+  if ((mnT && mn === undefined) || (mxT && mx === undefined)) { h.toast('Player counts must be whole numbers from 2 to 120, or blank.', 4500); return; }
+  if (mn && mx && mn > mx) { h.toast('The minimum can’t be more than the maximum.', 4500); return; }
   if (busy) return; busy = true; b.disabled = true;
   try {
-    const j = await window.PLRemote.api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, date, time, format, gameType: psGT }) });
+    const j = await window.PLRemote.api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, date, time, format, gameType: psGT, loc, min: mn, max: mx }) });
     const code = await h.derivePlayerCode(j.key, j.id, 1);
     await rpc('pl_set_player_code', { p_id: j.id, p_key: j.key, p_code: code, p_gen: 1 });
     await rpc('pl_poll_add_session', { p_id: R.id, p_key: R.key, p_sid: j.id, p_skey: j.key, p_pcode: code });
     h.rememberSession(j.id, j.key, name, 'organizer', null, { date, time });
     h.LS.set('pz-pcode-' + j.id, code);
-    lastInvite = sessionInvite(name, date, time, j.id, code);
+    lastInvite = sessionInvite(name, date, time, j.id, code, { loc, min: mn || null, max: mx || null, gt: psGT, fmt: psGT === 'singles' && format === 'discovery' ? 'ladder' : format });
     h.toast('Session created. Copy the invite text to send it.', 4000);
     await refreshAdmin();
   } catch (e) { h.toast((e && e.message) || 'Could not create the session.', 5000); }

@@ -575,9 +575,130 @@ function drawTeams(s, o) {
   return { pairs: sh(pairs), sitting, mixedCount, pool: pool.map(p => p.id) };
 }
 
+
+// ---------- session details and attendance (PP-55)
+// state.event = { loc, min, max, cancelled, cancelledAt }: where the session is, the fewest players it needs to be on, the most it
+// takes, and the organizer's manual cancel. Attendance before the first round: a player's answer follows their check-in state.
+//   going = checked in (active);  wait = waitlist (rsvp 'wait', checked out, in order of rsvpAt);
+//   cant  = rsvp 'cant' (or left from their phone);  none = checked out with no answer.
+// When a spot opens (someone says Can't, is removed or checked out, or the maximum goes up), the first waitlisted player moves up.
+// The server (pl_session_rsvp, migration 024) applies the same rules to a player's own answer from their phone.
+const EV_LOC_MAX = 120;
+const cleanLoc = v => cleanName(v, EV_LOC_MAX);
+function normCount(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 2 && n <= 120 ? n : undefined;
+}
+function eventOf(s) {
+  const e = (s && s.event) || {};
+  return { loc: typeof e.loc === 'string' ? e.loc : '', min: normCount(e.min) || null, max: normCount(e.max) || null, cancelled: !!e.cancelled, cancelledAt: e.cancelledAt || null };
+}
+const actSig = s => s.players.filter(p => p.active && !p.removed).map(p => p.id).sort().join(',');
+const sessStarted = s => s.rounds.some(r => r.status !== 'upcoming');
+function rsvpOf(p) {
+  if (!p || p.removed) return null;
+  if (p.active) return 'going';
+  if (p.rsvp === 'wait') return 'wait';
+  if (p.rsvp === 'cant' || p.selfOut) return 'cant';
+  return 'none';
+}
+function attendance(s) {
+  const o = { going: [], wait: [], cant: [], none: [] };
+  for (const p of s.players || []) { const r = rsvpOf(p); if (r) o[r].push(p); }
+  o.wait.sort((a, b) => (a.rsvpAt || 0) - (b.rsvpAt || 0));
+  const e = eventOf(s), n = o.going.length;
+  o.count = n; o.min = e.min; o.max = e.max; o.need = e.min ? Math.max(0, e.min - n) : 0;
+  o.status = e.cancelled ? 'cancelled' : (e.max && n >= e.max) ? 'full' : o.need > 0 ? 'short' : e.min ? 'on' : 'open';
+  return o;
+}
+function rsvpLog(s, msg) { s.log = s.log || []; s.log.push({ at: Date.now(), msg }); }
+function goIn(p) { delete p.rsvp; delete p.selfOut; delete p.leftAt; delete p.leaveAfter; p.active = true; }
+// Move waitlisted players up while there is room (no maximum = everyone on the waitlist moves up).
+function promoteWaitlist(s) {
+  const e = eventOf(s);
+  for (let guard = 0; guard < 200; guard++) {
+    const at = attendance(s);
+    if (!at.wait.length || (e.max && at.count >= e.max)) break;
+    const p = at.wait[0]; goIn(p); p.rsvpAt = Date.now(); p.upAt = Date.now();
+    rsvpLog(s, p.name + ' moved up from the waitlist.');
+  }
+}
+// Organizer device, before the first round: settle answers that came in from phones without server checks
+// (older server: check-in / leave from the phone, or a fresh sign-up), then fill open spots from the waitlist.
+function settleAttendance(s) {
+  if (s.ended || sessStarted(s)) return;
+  const e = eventOf(s), now = Date.now(), reqs = [];
+  for (const p of s.players) {
+    if (p.removed) continue;
+    if (p.active && (p.rsvp === 'cant' || p.rsvp === 'wait')) { delete p.rsvp; p.rsvpAt = now; reqs.push([now, p]); }
+    else if (!p.active && p.selfOut && !p.rsvp) { p.rsvp = 'cant'; delete p.selfOut; delete p.leftAt; p.rsvpAt = now; }
+    else if (p.active && p.self && p.rsvpAt == null) { p.rsvpAt = p.joinedAt || now; reqs.push([p.rsvpAt, p]); }
+  }
+  if (e.max) {
+    reqs.sort((a, b) => b[0] - a[0]);
+    for (const [t, p] of reqs) {
+      if (attendance(s).count <= e.max) break;
+      p.active = false; p.rsvp = 'wait'; p.rsvpAt = t;
+      rsvpLog(s, p.name + ' is on the waitlist (the session is full).');
+    }
+  }
+  promoteWaitlist(s);
+}
+function setRsvp(s, a) {
+  if (sessStarted(s)) throw new Error('The session has started. Use In / Out on the Players tab instead.');
+  const p = s.players.find(x => x.id === a.pid && !x.removed); if (!p) throw new Error('Player not found');
+  const st = a.status, was = rsvpOf(p), e = eventOf(s), now = Date.now();
+  if (!['going', 'cant', 'wait', 'none'].includes(st)) throw new Error('Unknown answer.');
+  if (st === was) return;
+  if (st === 'going') {
+    if (e.max && attendance(s).count >= e.max && !a.force) { p.active = false; p.rsvp = 'wait'; p.rsvpAt = now; rsvpLog(s, p.name + ' is on the waitlist (the session is full).'); return; }
+    goIn(p); p.rsvpAt = now; rsvpLog(s, p.name + ': going (set by the organizer).');
+  } else {
+    p.active = false; delete p.leaveAfter; delete p.selfOut; delete p.leftAt; p.rsvpAt = now;
+    if (st === 'none') delete p.rsvp; else p.rsvp = st;
+    rsvpLog(s, p.name + ': ' + ({ cant: 'can’t make it', wait: 'moved to the waitlist', none: 'answer cleared' })[st] + ' (set by the organizer).');
+  }
+  promoteWaitlist(s);
+}
+function setEvent(s, a) {
+  const e = Object.assign({}, s.event || {});
+  if (a.loc !== undefined) { const l = cleanLoc(a.loc); if (l) e.loc = l; else delete e.loc; }
+  for (const k of ['min', 'max']) if (a[k] !== undefined) {
+    const v = normCount(a[k]); if (v === undefined) throw new Error('Player counts must be whole numbers from 2 to 120 (or blank).');
+    if (v == null) delete e[k]; else e[k] = v;
+  }
+  if (e.min && e.max && e.min > e.max) throw new Error('The minimum can’t be more than the maximum.');
+  s.event = e;
+  if (!Object.keys(e).length) delete s.event;
+  rsvpLog(s, 'Session details updated.');
+  if (!s.ended && !sessStarted(s)) promoteWaitlist(s);
+}
+function setCancelled(s, on) {
+  const e = Object.assign({}, s.event || {});
+  if (on) {
+    if (sessStarted(s)) throw new Error('The session has already started.');
+    if (e.cancelled) return;
+    e.cancelled = true; e.cancelledAt = Date.now(); rsvpLog(s, 'Session cancelled by the organizer.');
+  } else {
+    if (!e.cancelled) return;
+    delete e.cancelled; delete e.cancelledAt; rsvpLog(s, 'Session is back on (cancel undone).');
+  }
+  s.event = e;
+}
+// Plain-text summary used by invites: "Doubles · Rotate partners" and "On with 4+ players · max 12".
+const FMT_LABEL = { doubles: { rotate: 'Rotate partners', ladder: 'Up & down ladder', swiss: 'Match by record', discovery: 'Discovery ladder' }, singles: { rotate: 'Rotate opponents', ladder: 'Up & down ladder', swiss: 'Match by record', discovery: 'Up & down ladder' } };
+function playText(s) { const gt = isSingles(s) ? 'singles' : 'doubles'; return (gt === 'singles' ? 'Singles' : 'Doubles') + ' · ' + FMT_LABEL[gt][fmtOf(s)]; }
+function ruleText(min, max) {
+  if (min && max) return 'On with ' + min + '+ players · max ' + max;
+  if (min) return 'On with ' + min + '+ players';
+  if (max) return 'Max ' + max + ' players';
+  return '';
+}
+
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'setTopSeed', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'setTopSeed', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames', 'setEvent', 'cancelSession', 'setRsvp']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -591,6 +712,7 @@ function act(s, a, isAdmin) {
   // Same for check-ins, check-outs and early leaves a player set from their phone (selfPending, migration 020).
   if (isAdmin && (s.regPending || s.selfPending)) { delete s.regPending; delete s.selfPending; regenUpcoming(s); }
   if (!s.ended) syncChampion(s);
+  const sig0 = actSig(s);
   switch (t) {
     case 'absorbRegistrations': case 'absorbSelf': break;
     case 'endSession': endSession(s); break;
@@ -608,7 +730,7 @@ function act(s, a, isAdmin) {
       const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
       if (a.name != null) { const n = str(a.name); if (n) p.name = n; }
       if (a.g != null) p.g = ['M', 'F'].includes(a.g) ? a.g : '';
-      if (a.active != null) { p.active = !!a.active; delete p.leaveAfter; if (p.active) { delete p.leftAt; delete p.selfOut; } }
+      if (a.active != null) { p.active = !!a.active; delete p.leaveAfter; if (p.active) { delete p.leftAt; delete p.selfOut; delete p.rsvp; } }
       if (a.name == null || a.g != null || a.active != null) regenUpcoming(s);
       break;
     }
@@ -742,6 +864,7 @@ function act(s, a, isAdmin) {
     case 'setDate': { const d = cleanDate(a.date), t = d ? cleanTime(a.time) : null; if (a.date && !d) throw new Error('Pick a valid date.'); if (d) s.date = d; else delete s.date; if (t) s.time = t; else delete s.time; break; }
     case 'start': {
       if (cur(s)) throw new Error('Session already running.');
+      if (eventOf(s).cancelled) throw new Error('This session is cancelled. Undo the cancel first.');
       if (!s.courts.length) throw new Error('Add at least one court number first.');
       if (active(s).length < 2) throw new Error('Check in at least 2 players first.');
       s.nextMode = 'regular'; advance(s, false); break;
@@ -829,8 +952,12 @@ function act(s, a, isAdmin) {
     }
     case 'startTimer': { const r = cur(s); if (r) r.startedAt = Date.now(); break; }
     case 'reset': { if (a.confirm !== 'RESET') throw new Error('Type RESET to confirm.'); s.rounds = []; s.log = []; s.nextMode = 'regular'; break; }
+    case 'setEvent': setEvent(s, a); if (actSig(s) !== sig0) regenUpcoming(s); break;
+    case 'cancelSession': setCancelled(s, a.on !== false); break;
+    case 'setRsvp': setRsvp(s, a); if (actSig(s) !== sig0) regenUpcoming(s); break;
     default: throw new Error('Unknown action');
   }
+  if (isAdmin && t !== 'undo' && t !== 'deleteSession') { const before = actSig(s); settleAttendance(s); if (actSig(s) !== before) regenUpcoming(s); }
   syncChampion(s);
 }
 const yn0 = v => v ? 'yes' : 'no';
@@ -1263,6 +1390,6 @@ function compareStandings(s, standings, notes) {
   if (mismatch) notes.push('Standings recomputed from the games differ from the standings printed in the CSV for ' + mismatch + ' player' + (mismatch === 1 ? '' : 's') + ' (often a missing sit or a medal-counts setting). The games themselves were imported; you can edit scores if something looks off.');
 }
 
-const api = { roundProgress, resultsText, loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
+const api = { eventOf, attendance, rsvpOf, playText, ruleText, cleanLoc, normCount, EV_LOC_MAX, roundProgress, resultsText, loserChoices, validScore, localStamp, champState, syncChampion, champWinsOf, drawTeams, normMaxGames, maxGamesOf, gameLimitSplit, orderedCourts, roundSig, roundComplete, FORMATS, act, publicView, newSessionObj, csv, importCsv, parseCsvText, rid, endSession, reopenSession, parseCourts, courtChangePlan, leavePlayer, cleanName, NAME_MAX, hasPlayed, isSingles, normRating, cleanDate, cleanTime, isEdited, NOT_YOURS, NEED_ME };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

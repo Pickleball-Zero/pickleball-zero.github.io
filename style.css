@@ -464,3 +464,27 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 /* PP-54: gender picker (M / F / –) on the poll skill card and the "Playing as" card; large tap targets */
 .gseg button{min-width:44px;min-height:44px}
 .mygender,.pgend{margin-top:8px;gap:8px;flex-wrap:wrap}
+/* PP-55: session details card, attendance, cancelled banner */
+.evcard .evtitle{margin:0 0 6px;font-size:1.3rem;line-height:1.25;overflow-wrap:anywhere}
+.evline{margin:4px 0;overflow-wrap:anywhere}
+.evcount{font-size:1.05rem}
+.evneed{color:var(--warn);font-weight:800}.evon{color:var(--ok);font-weight:800}.evfull{font-weight:800}
+.rsvpbox{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.rsvpbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rsvpbtns .btn{width:100%;min-height:48px}
+.cancelban{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bad);color:#fff;border-radius:12px;padding:12px 14px;margin:8px 0}
+.cancelban b{display:block;font-size:1.2rem;letter-spacing:.02em}.cancelban span{display:block}
+.cancelban .btn.sec{background:#fff;color:var(--bad);border-color:#fff}
+.pill.cancelled{background:var(--bad);color:#fff}
+.attsec{border-top:1px solid var(--line);padding:4px 0}.attsec summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer}
+.attrow{padding:4px 0}.attrow .btn{min-height:44px}
+.attopts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.attopts .btn{width:100%;min-height:48px}
+.evcounts label,.pscounts label{min-width:0}.evcounts input,.pscounts input{width:100%;box-sizing:border-box}
+.evinput,#psloc{width:100%;box-sizing:border-box}
+.sessloc{overflow-wrap:anywhere}
+/* PP-55: poll session rows (Sessions tab and poll pages) put their buttons under the text on phones, so the location, count and status get the full width */
+@media (max-width:700px){
+  .minerow.pollsessrow, #pollsess .minerow, #pollsessions .minerow{flex-direction:column;align-items:stretch;gap:6px}
+  .minerow.pollsessrow>.grow, #pollsess .minerow>.grow, #pollsessions .minerow>.grow{width:100%;min-width:0}
+  .minerow.pollsessrow .mineacts, #pollsess .minerow .mineacts, #pollsessions .minerow .mineacts{width:100%}
+}
+.evsub{overflow-wrap:anywhere}

@@ -593,3 +593,7 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .gfchip[aria-pressed=true]{border-style:solid;background:var(--chip)}.gfchip[aria-pressed=true]::before{content:"\2713  "}
 .gtags{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:6px;vertical-align:middle}.pill.gtag{font-size:12px;border:1px solid var(--line)}
 .histoptin{border-left:4px solid var(--poll)}.histoptin .optbtn{min-height:48px;width:100%;margin:6px 0 4px}
+/* PP-61: court card suggestion and badge */
+.courtchip{margin:6px 0 2px;padding:4px 10px;border:1px dashed var(--poll);border-radius:10px;font-size:13px;font-weight:600;line-height:1.35;color:var(--ink);width:fit-content;max-width:100%}
+.courtrated{margin:4px 0 0}.courtrated .pill.gtag{font-size:12px;font-weight:600}
+@media print{.courtchip{display:none}}

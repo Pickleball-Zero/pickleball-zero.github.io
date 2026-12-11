@@ -540,6 +540,21 @@ function ratedInterestCount() {
   return S.players.filter(p => p && p.active && !p.removed && (p.ratedInterest === true || (on && mine && p.id === mine))).length;
 }
 const ratedChip = () => ratedInterestCount() >= 2 ? '2+ players here are interested in ' + ratedPlural() + '. Mark as ' + RATED_LABEL + '?' : '';
+// PP-61: court assignment suggestion. Counts the players on this court whose session record says they want rated matches;
+// this phone's own seat on the court also counts from its profile. Only a suggestion on the card: nothing is marked by it.
+function courtRatedCount(m) {
+  const mine = me(), on = gear().ratedInterest, ids = [...(m.t1 || []), ...(m.t2 || [])];
+  return ids.filter(id => { const p = P(id); return p && !p.removed && (p.ratedInterest === true || (on && mine && id === mine)); }).length;
+}
+function courtRatedHTML(m, fin, opts) {
+  if (m.status === 'skipped') return '';
+  if (fin) {
+    if (m.rated !== true) return '';
+    return '<div class="courtrated"><span class="pill gtag" data-courtrated="1">' + esc(RATED_LABEL) + '</span></div>';
+  }
+  if (courtRatedCount(m) < 2) return '';
+  return '<div class="courtchip" data-courtchip="1" role="note">' + esc(RATED_LABEL) + '? <span class="muted">(2+ players interested)</span></div>';
+}
 // The organizer's own player record follows the profile (after "I'm playing as").
 async function pushRatedInterest(pid) {
   if (!REMOTE || !route || route.view !== 'admin' || !pid || !S || S.ended) return;
@@ -790,7 +805,7 @@ function courtCard(r, m, opts = {}) {
   } else if (m.status === 'skipped') foot = `<span class="pill warn">Skipped</span>`;
   if (fin || (m.hist && m.hist.length)) foot += histHTML(m, opts);
   const tag = edited ? ` <button type="button" class="pill edited" data-hist="${esc(m.id)}" aria-label="This score was edited. Show history">Edited</button>` : '';
-  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}${tag}${REMOTE ? qPill(m) : ''}</span></div>${body}${foot}</div>`;
+  return `<div class="court ${fin ? 'done' : ''} ${mine ? 'mine' : ''}" data-mid="${esc(m.id)}"><div class="cn"><span>Court <b>${esc(m.court)}</b></span><span>${medal}${kind}${boPill}${fin ? ' <span class="pill ok">Final</span>' : ''}${tag}${REMOTE ? qPill(m) : ''}</span></div>${body}${courtRatedHTML(m, fin, opts)}${foot}</div>`;
 }
 function sittingBox(r, label = 'Sitting out / sub') {
   if (!r.sitting || !r.sitting.length) return '';

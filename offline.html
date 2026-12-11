@@ -609,6 +609,14 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .courtrated{margin:4px 0 0}.courtrated .pill.gtag{font-size:12px;font-weight:600}
 @media print{.courtchip{display:none}}
 
+/* PP-62: unread update dots. A small red dot on the Play tab and on cards whose session or poll changed since this phone last opened it. */
+.udot{display:inline-block;flex:none;border-radius:50%;background:#dc2626;box-shadow:0 0 0 2px var(--card)}
+[data-theme=dark] .udot{background:#ef4444}
+.udot-card{width:9px;height:9px;margin-right:7px;vertical-align:middle;position:relative;top:-1px}
+.htico{position:relative}
+.udot-tab{position:absolute;top:-3px;right:-5px;width:8px;height:8px;pointer-events:none}
+#setunread label.tgl{min-height:44px}
+
 </style>
 </head>
 <body>
@@ -4982,20 +4990,21 @@ function cardDetailHTML(d, o) {
   const players = d.max ? `<b class="sdn">${d.going}/${d.max}</b> players` : `<b class="sdn">${d.going}</b> players <span class="sdnone">(no max)</span>`;
   return `<span class="sdl small muted evsub sdwhere"><span aria-hidden="true">📍</span> ${where} · ${gt}</span><span class="sdl small sdcount"><span aria-hidden="true">👥</span> ${players} · Waitlist <b class="sdw">${d.wait || 0}</b>${pill ? ' ' + pill : ''}</span>`;
 }
-function detOfState(id, st) {
+function detOfState(id, st, name, ver) {
   const E = window.PLEngine, e = E.eventOf(st), a = E.attendance(st);
   let ans = 'none';
   const tok = LS.get('pz-ptok-' + id, null), meId = LS.get('pz-me-' + id, '');
   if (tok && meId) { const p = (st.players || []).find(x => x.id === meId && !x.removed); if (p) ans = E.rsvpOf(p) || 'none'; }
-  return { at: Date.now(), loc: e.loc, gt: (st.settings || {}).gameType === 'singles' ? 'singles' : 'doubles', going: a.count, wait: a.wait.length, min: e.min, max: e.max, cancelled: e.cancelled, end: !!st.ended, ans };
+  return { at: Date.now(), loc: e.loc, gt: (st.settings || {}).gameType === 'singles' ? 'singles' : 'doubles', going: a.count, wait: a.wait.length, min: e.min, max: e.max, cancelled: e.cancelled, end: !!st.ended, ans, fp: sessionFP(st, name), ver: +ver || +st.version || 0 };
 }
 // PP-58: whenever this phone loads or changes a session, its Play card details are refreshed too, so an ended session that was
 // reopened and edited (location, counts, name) shows the new details on the Play tab instead of the day-old saved copy.
 function cacheDetail(id, st) {
   if (!REMOTE || !id || !st || st.id !== id || !window.PLEngine) return;
   try {
-    const all = sdetAll(), d = detOfState(id, st), c = all[id];
-    if (c && ['loc', 'gt', 'going', 'wait', 'min', 'max', 'cancelled', 'end', 'ans'].every(k => c[k] === d[k])) return;
+    const all = sdetAll(), d = detOfState(id, st, st.name, st.version), c = all[id];
+    markSeen(id, d.fp); // PP-62: this phone has the session open (or just changed it), so it has seen this state
+    if (c && ['loc', 'gt', 'going', 'wait', 'min', 'max', 'cancelled', 'end', 'ans', 'fp'].every(k => c[k] === d[k])) return;
     all[id] = d; LS.set(SDET, all);
   } catch (e) { }
 }
@@ -5014,12 +5023,12 @@ async function refreshDetails() {
   if (!need.length) return;
   detBusy = true;
   const got = {}; let i = 0;
-  const worker = async () => { while (i < need.length) { const s = need[i++]; try { const g = await window.PLRemote.rpc('pl_get_session', { p_id: s.id }); if (g && g.state) got[s.id] = detOfState(s.id, g.state); } catch (e) { } } };
+  const worker = async () => { while (i < need.length) { const s = need[i++]; try { const g = await window.PLRemote.rpc('pl_get_session', { p_id: s.id }); if (g && g.state) got[s.id] = detOfState(s.id, g.state, g.name, g.version); } catch (e) { } } };
   try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { detBusy = false; if (detAgain) { detAgain = false; setTimeout(refreshDetails, 0); } }
   const ids = Object.keys(got); if (!ids.length) return;
   const keep = new Set(LS.get('pz-mine', []).map(x => x.id)), next = {}, old = sdetAll();
   Object.keys(old).forEach(k => { if (keep.has(k)) next[k] = old[k]; });
-  ids.forEach(k => { if (keep.has(k)) next[k] = got[k]; });
+  ids.forEach(k => { if (keep.has(k) && !(old[k] && old[k].ver > got[k].ver)) next[k] = got[k]; }); // PP-62: a read older than what this phone already holds never replaces it
   LS.set(SDET, next);
   rerenderHomeList();
 }
@@ -5046,7 +5055,7 @@ function mineRow(s, state) {
       : role === 'spectator'
         ? `<a class="btn sm" href="${sl(s.id)}">Spectator view</a>${rm}`
         : `<a class="btn sm" href="${playerHref}">Player view</a>${rm}`);
-  return `<div class="row minerow sesscard${d && d.cancelled ? ' cancelledcard' : ''}" data-sid="${esc(s.id)}" data-role="${role}" data-ans="${state === 'gone' ? '' : ans}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a></span><span class="sdl sdpills">${label}</span>${sub}</span><span class="mineacts">${links}</span></div>`;
+  return `<div class="row minerow sesscard${d && d.cancelled ? ' cancelledcard' : ''}" data-sid="${esc(s.id)}" data-role="${role}" data-ans="${state === 'gone' ? '' : ans}"><span class="grow"><span class="sdl sdtitle">${unreadDot(s.id)}<a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a></span><span class="sdl sdpills">${label}</span>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
   app.querySelectorAll('#playfilter .pfpill').forEach(b => {
@@ -5121,6 +5130,116 @@ async function refreshMineList() {
   LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); if (!u) return x; const o = Object.assign({}, x, { name: u.name, gone: !!u.gone }); if (u.metaOk) { ['date', 'time'].forEach(k => { if (u[k]) o[k] = u[k]; else delete o[k]; }); o.ended = !!u.ended; o.started = !!u.started; } return o; }));
   rerenderHomeList();
   if (detStale) { detStale = false; refreshDetails(); }
+  refreshUnread(); updateUnreadUI();
+}
+// ---------- PP-62: unread update dots
+// Each phone remembers, per session and poll, the fingerprint of what it last saw (pz-lastseen, this device only, never synced).
+// A fingerprint is a short hash of the user-visible state: sessions use name, date, time, ended / started, location, game type,
+// min / max, cancelled, going and waitlist counts, roster size, rounds and scored games; polls use the title and how many answered.
+// A dot shows when the latest fingerprint this phone knows differs from the one it last saw. Opening the item, or changing it
+// on this phone, records the new fingerprint. Items seen for the first time (a first launch, a newly saved item) are recorded
+// silently, so nothing lights up on day one. Past items never get dots. The Settings toggle (default on) only hides the dots.
+const UNREAD_PREF = 'pz-unread-dots', SEEN_KEY = 'pz-lastseen';
+const unreadOn = () => LS.get(UNREAD_PREF, true) !== false;
+const DOT_TAB = '<span class="udot udot-tab" role="img" aria-label="Unseen updates"></span>';
+const DOT_CARD = '<span class="udot udot-card" role="img" aria-label="Unseen update"></span>';
+let unreadSet = new Set(), unreadFp = new Map();
+function fpHash(s) { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (((a << 5) + a) ^ c) >>> 0; b = (((b << 5) + b) ^ (c * 31)) >>> 0; } return a.toString(36) + b.toString(36); }
+function sessionFP(st, name) {
+  const E = window.PLEngine; if (!E || !st) return '';
+  const e = E.eventOf(st), a = E.attendance(st), rs = st.rounds || [];
+  const scored = rs.reduce((n, r) => n + (r.matches || []).filter(m => m.status === 'final').length, 0);
+  return fpHash(JSON.stringify(['s', name || st.name || '', st.date || '', st.time || '', st.ended ? 1 : 0, rs.some(r => r.status !== 'upcoming') ? 1 : 0, e.loc || '',
+    (st.settings || {}).gameType === 'singles' ? 1 : 0, e.min || 0, e.max || 0, e.cancelled ? 1 : 0, a.count, a.wait.length, (st.players || []).filter(p => !p.removed).length, rs.length, scored]));
+}
+// A session listed from a poll the phone answered, before it has been joined: only what the poll's session row carries.
+function inviteFP(x) {
+  const v = x && x.ev; if (!v) return '';
+  return fpHash(JSON.stringify(['i', x.name || '', x.date || '', x.time || '', x.ended ? 1 : 0, x.started ? 1 : 0, v.loc || '', v.gt === 'singles' ? 1 : 0, v.min || 0, v.max || 0, v.cancelled ? 1 : 0, v.going || 0, v.wait || 0]));
+}
+const pollFP = (name, n) => typeof n === 'number' ? fpHash(JSON.stringify(['p', name || '', n])) : '';
+function seenMap() { const v = LS.get(SEEN_KEY, null); return v && typeof v === 'object' && v.m && typeof v.m === 'object' && !Array.isArray(v.m) ? v.m : null; }
+function markSeen(id, fp) {
+  if (!id || !fp) return;
+  const m = seenMap() || {};
+  if (m[id] !== fp) LS.set(SEEN_KEY, { v: 1, m: Object.assign({}, m, { [id]: fp }) });
+  if (unreadSet.delete(id)) updateUnreadUI();
+}
+// A poll page records what it just loaded (and keeps the Play list's saved copy the same, so the card never lags behind).
+function markPoll(id, name, n) {
+  if (!id || typeof n !== 'number') return;
+  const l = LS.get('pz-polls', []), it = l.find(x => x.id === id);
+  if (it && (it.responses !== n || (name && it.name !== name))) { if (name) it.name = name; it.responses = n; LS.set('pz-polls', l); }
+  markSeen(id, pollFP(name || (it && it.name) || '', n));
+}
+// The items that can show a dot, as [id, latest fingerprint]. Past items are left out.
+function unreadCandidates() {
+  const out = [], all = new Set();
+  const dets = sdetAll(), mine = LS.get('pz-mine', []), ids = new Set(mine.map(x => x.id));
+  mine.forEach(s => {
+    all.add(s.id); if (s.gone) return;
+    const d = dets[s.id]; if (!d || !d.fp || d.end || s.ended) return;
+    if (sessionBucket(Object.assign({}, s, { cancelled: !!d.cancelled })) === 'previous') return;
+    out.push([s.id, d.fp]);
+  });
+  (pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()) : []).forEach(x => {
+    all.add(x.sid); if (ids.has(x.sid)) return;
+    const f = inviteFP(x); if (f && sessionBucket(x) !== 'previous') out.push([x.sid, f]);
+  });
+  LS.get('pz-polls', []).forEach(x => { all.add(x.id); if (x.gone) return; const f = pollFP(x.name, x.responses); if (f) out.push([x.id, f]); });
+  return { out, all };
+}
+function refreshUnread() {
+  try {
+    const { out, all } = unreadCandidates(), cur = seenMap(), m = Object.assign({}, cur || {});
+    const next = new Set(), fps = new Map(); let dirty = false;
+    for (const [id, fp] of out) {
+      fps.set(id, fp);
+      if (m[id] == null) { m[id] = fp; dirty = true; } else if (m[id] !== fp) next.add(id);
+    }
+    Object.keys(m).forEach(k => { if (!all.has(k)) { delete m[k]; dirty = true; } });
+    if (dirty && (cur || out.length)) LS.set(SEEN_KEY, { v: 1, m });
+    unreadSet = next; unreadFp = fps;
+  } catch (e) { unreadSet = new Set(); }
+}
+const unreadDot = id => unreadOn() && unreadSet.has(id) ? DOT_CARD : '';
+function updateUnreadUI() {
+  const any = unreadOn() && unreadSet.size > 0;
+  document.querySelectorAll('.hometab[data-tab="play"] .htico').forEach(ic => { const d = ic.querySelector('.udot'); if (any && !d) ic.insertAdjacentHTML('beforeend', DOT_TAB); else if (!any && d) d.remove(); });
+  document.querySelectorAll('#minelist .minerow[data-sid], #minelist .minerow[data-pid]').forEach(row => {
+    const id = row.dataset.sid || row.dataset.pid, host = row.querySelector('.sdtitle') || row.querySelector('.grow'), d = host && host.querySelector('.udot');
+    const want = unreadOn() && unreadSet.has(id);
+    if (host && want && !d) host.insertAdjacentHTML('afterbegin', DOT_CARD); else if (d && !want) d.remove();
+  });
+}
+// Opening a card from the Play tab clears its dot at once; the session or poll page records the exact state it loads.
+app.addEventListener('click', ev => {
+  const a = ev.target.closest && ev.target.closest('.minerow a[href]'); if (!a) return;
+  const row = a.closest('.minerow'), id = row && (row.dataset.sid || row.dataset.pid);
+  if (id && unreadSet.has(id) && unreadFp.get(id)) markSeen(id, unreadFp.get(id));
+}, true);
+// Refresh what the Play tab shows when this phone returns to the app, switches to Play, or stays on it.
+let playRefAt = 0;
+function refreshPlay(force) {
+  if (!REMOTE || !route || route.view !== 'home') return;
+  if (!force && Date.now() - playRefAt < 8000) return;
+  playRefAt = Date.now();
+  if (LS.get('pz-mine', []).length) { refreshMineList(); refreshDetails(); }
+  if (pollsOn() && window.PLPollUI.refresh) window.PLPollUI.refresh(pollHelpers());
+}
+const playShown = () => { const p = document.getElementById('panel-play'); return !!(p && !p.hidden); };
+if (REMOTE) {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && playShown()) refreshPlay(); });
+  window.addEventListener('focus', () => { if (playShown()) refreshPlay(); });
+  setInterval(() => { if (document.visibilityState === 'visible' && playShown()) refreshPlay(); }, 30000);
+}
+function unreadCardHTML() {
+  if (!REMOTE) return '';
+  return '<div class="card" id="setunread"><h2>🔔 Updates</h2><label class="chk tgl" for="pf-unread"><input type="checkbox" id="pf-unread"' + (unreadOn() ? ' checked' : '') + '><span>Unread update dots<br><span class="small muted">Shows a red dot on the Play tab and on a session or poll card when it changes after you last opened it.</span></span></label></div>';
+}
+function bindUnreadCard() {
+  const c = $('#pf-unread'); if (!c) return;
+  c.onchange = () => { LS.set(UNREAD_PREF, !!c.checked); refreshUnread(); updateUnreadUI(); toast(c.checked ? 'Unread update dots on' : 'Unread update dots off'); };
 }
 // The home list (PP-57: the Play tab). Needs your reply (polls this device has not answered), Current (in progress, highlighted),
 // Upcoming (sessions with a future date), Leagues, Open Polls (polls you answered or organize, kept open long term; PP-60: below Leagues, above Past), Past (ended sessions,
@@ -5133,6 +5252,7 @@ const PLAY_TYPES = [['s', 'Sessions'], ['p', 'Polls'], ['l', 'Leagues']];
 let playSel = '', playPast = null;
 try { const v = sessionStorage.getItem('pz-play-past'); playPast = v === '1' ? true : v === '0' ? false : null; } catch (e) { }
 function homeListHTML() {
+  refreshUnread();
   const mine = LS.get('pz-mine', []);
   const ids = new Set(mine.map(x => x.id));
   const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
@@ -5182,6 +5302,7 @@ function rerenderHomeList() {
   if (pollsOn()) { if (window.PLPollUI.bindList) window.PLPollUI.bindList(pollHelpers()); else window.PLPollUI.bindRows(pollHelpers()); }
   if (leaguesOn() && window.PLLeagueUI.bindList) window.PLLeagueUI.bindList(leagueHelpers());
   bindGoHome();
+  updateUnreadUI();
   if (fk) { const again = $('#minelist ' + fk); if (again && again !== document.activeElement) again.focus(); }
 }
 function bindGoHome() { app.querySelectorAll('[data-gohome]').forEach(b => { b.onclick = ev => { ev.preventDefault(); goTab(b.dataset.gohome); }; }); }
@@ -5408,9 +5529,10 @@ function dataInfoHTML() {
   <p class="small muted">An app opened from the Home Screen keeps its own storage, separate from the browser, so it starts empty. Enter your recovery code there, or use Paste a device link (Your devices) with a link from your browser, and everything comes over.</p>
   </details></div>`;
 }
-function settingsHTML() { return profileCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + (window.PLHistory && window.PLHistory.settingsHTML ? window.PLHistory.settingsHTML() : '') + dataInfoHTML() + appearanceHTML() + aboutHTML(); }
+function settingsHTML() { return profileCardHTML() + unreadCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + (window.PLHistory && window.PLHistory.settingsHTML ? window.PLHistory.settingsHTML() : '') + dataInfoHTML() + appearanceHTML() + aboutHTML(); }
 function bindSettings() {
   bindProfileCard();
+  bindUnreadCard();
   if (window.PLHistory && window.PLHistory.bindSettings) window.PLHistory.bindSettings();
   document.querySelectorAll('[data-themepick]').forEach(b => b.onclick = () => { LS.set('pz-theme', b.dataset.themepick); applyTheme(); });
 }
@@ -5422,7 +5544,7 @@ const tabAlias = t => t === 'devices' ? 'settings' : (t === 'sessions' || t === 
 function hashTab() { if (/^#\/history\/(restore|backup)\/?$/.test(location.hash)) return 'settings'; if (/^#\/history\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)(?:\/(session|poll|league))?\/?$/); if (m && m[2] && m[1] !== 'create') return null; const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
 function storedTab() { try { let t = localStorage.getItem(TAB_KEY); try { t = JSON.parse(t); } catch (e) { } t = tabAlias(t); return tabOk(t) ? t : 'play'; } catch (e) { return 'play'; } }
 function homeTabsBarHTML() {
-  return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
+  return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + (k === 'play' && unreadOn() && unreadSet.size ? DOT_TAB : '') + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
 }
 function homeTabsRest() {
   const hist = window.PLHistory ? window.PLHistory.homeHTML() : '';
@@ -5462,6 +5584,7 @@ function goTab(t) {
   if (location.hash !== '#/home/' + t) history.pushState(null, '', '#/home/' + t);
   applyHomeTab();
   window.scrollTo(0, 0);
+  if (t === 'play') refreshPlay();
 }
 function homeTabKeyboard() {
   const typing = () => { const a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|button|submit|file)$/.test(a.type || '')); };
@@ -5481,6 +5604,7 @@ function renderHome() {
   if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
+  playRefAt = Date.now();
   if (REMOTE && LS.get('pz-mine', []).length) { refreshMineList(); refreshDetails(); }
   if (REMOTE) { bindHomeTabs(); bindCreateHub(); applyHomeTab(); bindSettings(); bindGoHome(); }
   if (REMOTE && window.PLHistory && window.PLHistory.bindHome) window.PLHistory.bindHome();
@@ -5512,7 +5636,7 @@ function leagueHelpers() {
 const leaguesOn = () => REMOTE && !!window.PLLeagueUI && !!window.PLLeagueCalc;
 // ---------- FIND A TIME polls (multi-phone only; the pages live in live/poll.js)
 function pollHelpers() {
-  return Object.assign(leagueHelpers(), { sl, go, fmtWhen, sessionBucket, cardDetailHTML, ansBadgeHTML, todayStr, derivePlayerCode, rerenderHomeList,
+  return Object.assign(leagueHelpers(), { sl, go, fmtWhen, sessionBucket, cardDetailHTML, ansBadgeHTML, todayStr, derivePlayerCode, rerenderHomeList, unreadDot, markPoll,
     copy: (t, org) => { const msg = org ? 'Poll organizer link copied. Anyone with it can see every answer and create sessions. Keep it private.' : 'Copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'Poll organizer link (keep private):' : 'Copy this:', t); }); } });
 }
 const pollsOn = () => REMOTE && !!window.PLPollUI;

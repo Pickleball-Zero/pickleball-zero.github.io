@@ -597,3 +597,11 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .courtchip{margin:6px 0 2px;padding:4px 10px;border:1px dashed var(--poll);border-radius:10px;font-size:13px;font-weight:600;line-height:1.35;color:var(--ink);width:fit-content;max-width:100%}
 .courtrated{margin:4px 0 0}.courtrated .pill.gtag{font-size:12px;font-weight:600}
 @media print{.courtchip{display:none}}
+
+/* PP-62: unread update dots. A small red dot on the Play tab and on cards whose session or poll changed since this phone last opened it. */
+.udot{display:inline-block;flex:none;border-radius:50%;background:#dc2626;box-shadow:0 0 0 2px var(--card)}
+[data-theme=dark] .udot{background:#ef4444}
+.udot-card{width:9px;height:9px;margin-right:7px;vertical-align:middle;position:relative;top:-1px}
+.htico{position:relative}
+.udot-tab{position:absolute;top:-3px;right:-5px;width:8px;height:8px;pointer-events:none}
+#setunread label.tgl{min-height:44px}

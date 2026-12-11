@@ -36,6 +36,23 @@
       score: ct ? scoreText(m) : (myS + '\u2013' + thS + (Array.isArray(m.games) && m.games.length > 1 ? ' (' + m.games.map(g => (mine === m.t1 ? g[0] + '\u2013' + g[1] : g[1] + '\u2013' + g[0])).join(', ') + ')' : '')),
       won: ct ? null : myS > thS, medal: m.medal || null };
   }
+  // PP-61: game details on a session game. This phone's own picks (paddle, Rated match, Tournament match; PLGear.gfGet) win;
+  // otherwise the flags the organizer saved on the game. Only set fields are stored.
+  function gameExtras(sid, m) {
+    const gf = window.PLGear && window.PLGear.gfGet ? window.PLGear.gfGet(sid, m.id) : null, o = {};
+    if (gf && typeof gf.paddle === 'string' && gf.paddle) o.paddle = gf.paddle.slice(0, 40);
+    if (gf ? gf.rated : m.rated) o.rated = true;
+    if (gf ? gf.tournament : m.tournament) o.tournament = true;
+    return o;
+  }
+  const ratedLabel = () => (window.PLGear && window.PLGear.RATED_LABEL) || '';
+  function tagsHTML(g) {
+    const t = [];
+    if (g.rated && ratedLabel()) t.push('<span class="pill gtag" data-gtag="rated">' + H.esc(ratedLabel()) + '</span>');
+    if (g.tournament) t.push('<span class="pill gtag" data-gtag="tournament">Tournament</span>');
+    if (g.paddle) t.push('<span class="small muted gpad" data-gtag="paddle">Paddle: ' + H.esc(g.paddle) + '</span>');
+    return t.length ? '<span class="gtags">' + t.join(' ') + '</span>' : '';
+  }
   // Called by the app after each state update while this phone holds a claim (me = claimed player id).
   function record(S, me) {
     if (!H || !S || !S.id || !me || !Array.isArray(S.rounds)) return;
@@ -55,7 +72,7 @@
         if (!inIt) continue;
         if (m.status !== 'final') continue;
         seen.add(m.id);
-        const g = gameOf(S, r, m, me), old = s.games[m.id];
+        const g = Object.assign(gameOf(S, r, m, me), gameExtras(S.id, m)), old = s.games[m.id];
         s.games[m.id] = Object.assign(g, { at: (old && old.score === g.score && old.at) || now, note: old ? old.note || null : null });
         if (old && old.ofg) s.games[m.id].ofg = old.ofg;
         const st0 = r.startedAt || (old && old.start) || null; if (st0) s.games[m.id].start = st0;
@@ -127,6 +144,9 @@
       o.date = /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : todayStr(); o.time = /^\d{2}:\d{2}$/.test(s.time) ? s.time : '';
       const og = o.games.g; og.partner = nm(g.partner); og.opp = nm(g.opp); og.score = g.score.slice(0, 20); og.kind = og.opp.length > 1 ? 'doubles' : 'singles';
       if (!og.opp.length) return null;
+      if (typeof og.paddle === 'string' && og.paddle.replace(/[<>]/g, '').trim()) og.paddle = og.paddle.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40); else delete og.paddle;
+      if (og.rated === true) og.rated = true; else delete og.rated;
+      if (og.tournament === true) og.tournament = true; else delete og.tournament;
       if (og.note && typeof og.note === 'object') og.note = { t: String(og.note.t || '').slice(0, 1000), at: +og.note.at || 0 }; else og.note = null;
       Object.keys(o.games).forEach(k => { if (k !== 'g') delete o.games[k]; });
       o.w = g.won ? 1 : 0; o.l = g.won ? 0 : 1; o.note = null; o.ended = true;
@@ -161,7 +181,7 @@
       '<p id="pfconf" class="confirmline" aria-live="polite"></p>' +
       '<button type="button" class="btn sec sm typebtn" id="pftype" aria-expanded="false">\u2328 Type both scores</button>' +
       '<div id="pftyped" class="scorer" hidden><div class="side"><div class="nm">Our score</div><input id="pfs0" type="number" inputmode="numeric" min="0" max="99" aria-label="Our score"></div><div class="side"><div class="nm">Their score</div><input id="pfs1" type="number" inputmode="numeric" min="0" max="99" aria-label="Their score"></div></div>' +
-      ofgFormHTML(og ? ofgOf(og) : 'unsure') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
+      ofgFormHTML(og ? ofgOf(og) : 'unsure') + (window.PLGear ? window.PLGear.fieldsHTML(og ? { paddle: og.paddle || '', rated: !!og.rated, tournament: !!og.tournament } : null) : '') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
       '<p class="small err" id="pferr" role="alert" hidden></p>' +
       '<div class="row" style="margin-top:12px"><button type="button" class="btn" id="pfsave">' + (old ? 'Save changes' : 'Save game') + '</button><a class="btn sec" href="' + (old ? '#/history/' + H.esc(editId) : '#/home/history') + '">Cancel</a>' + (old ? '<button type="button" class="btn bad sm" id="pfdel">Delete game</button>' : '') + '</div></div>';
     const $ = s => H.$(s), tsel = $('#pfto'), wsel = $('#pfwin'), lsel = $('#pfl'), conf = $('#pfconf'), typed = $('#pftyped'), tbtn = $('#pftype'), pick = $('#pfpick'), who = $('#pfwho'), i0 = $('#pfs0'), i1 = $('#pfs1'), err = $('#pferr');
@@ -208,12 +228,13 @@
       const won = sc.a > sc.b, id = old ? old.id : [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
       const ofgEl = $('#pfofg'), ofgV = ofgEl ? ofgEl.dataset.v : 'unsure', oldO = og && og.ofg;
       const g = { rid: 'p', rn: 0, round: 'Pickup game', court: '', kind: kind, partner: p ? [p] : [], opp: o2 ? [o1, o2] : [o1], score: sc.a + '\u2013' + sc.b, won, to: +tsel.value, medal: null, at: now, note };
+      const gfv = window.PLGear ? window.PLGear.readFields(H.app) : {}; if (gfv.paddle) g.paddle = gfv.paddle; if (gfv.rated) g.rated = true; if (gfv.tournament) g.tournament = true;
       if (oldO && oldO.v === ofgV) g.ofg = oldO; else if (ofgV !== 'unsure' || oldO) g.ofg = { v: ofgV, at: now };
       const x = load();
       x.sessions[id] = { id, pickup: true, name: 'Pickup game', me: null, meName: '', date: wv.slice(0, 10), time: wv.slice(11), ended: true, w: won ? 1 : 0, l: won ? 0 : 1, place: null, of: null, added: old ? old.added : now, updated: now, note: null, games: { g } };
       save(x); H.toast(old ? 'Game updated.' : 'Game saved.'); location.hash = '#/history/' + id;
     };
-    bindOfg(); bindPickers(d);
+    bindOfg(); bindPickers(d); if (window.PLGear) window.PLGear.bindFields(H.app);
     const del = $('#pfdel'); if (del) del.onclick = () => deletePickup(editId);
   }
   function deletePickup(id) {
@@ -223,7 +244,7 @@
   function renderPickup(s) {
     const g = s.games.g, side = g.kind === 'singles' ? 'vs ' + sideText(g.opp) : 'with ' + sideText(g.partner) + ' vs ' + sideText(g.opp);
     H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1>Pickup game</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
-      '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' +
+      '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' + (tagsHTML(g) ? '<p id="pktags">' + tagsHTML(g) + '</p>' : '') +
       ofgHTML(s.id, 'g', g) + (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
       '<div class="row"><a class="btn sec" id="pkedit" href="#/history/' + H.esc(s.id) + '/edit">Edit</a><button class="btn bad sm" id="pkdel" type="button">Delete game</button></div>' +
       '<p class="small muted">Saved on this device (and on your linked devices and in your recovery copy, if you use them).</p></div>';
@@ -232,7 +253,7 @@
   }
   const rowHTML = s => {
     if (isPickup(s)) { const g = (s.games || {}).g || { partner: [], opp: [], score: '', won: false };
-      return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '" data-pickup="1"><span class="grow"><b>Pickup game</b> <span class="pill">Pickup</span><br><span class="small muted">' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + ' \u00b7 ' + (g.partner.length ? 'with ' + sideText(g.partner) + ' ' : '') + 'vs ' + sideText(g.opp) + '</span></span><span class="histwl"><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ' + H.esc(g.score) + '</span></a>'; }
+      return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '" data-pickup="1"><span class="grow"><b>Pickup game</b> <span class="pill">Pickup</span>' + tagsHTML(g) + '<br><span class="small muted">' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + ' \u00b7 ' + (g.partner.length ? 'with ' + sideText(g.partner) + ' ' : '') + 'vs ' + sideText(g.opp) + '</span></span><span class="histwl"><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ' + H.esc(g.score) + '</span></a>'; }
     return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '"><span class="grow"><b>' + H.esc(s.name || 'Session') + '</b><br><span class="small muted">' + H.esc(fmtDay(s.date)) + ' \u00b7 as ' + H.esc(s.meName || '') + '</span></span><span class="histwl">' + (s.w || 0) + '\u2013' + (s.l || 0) + '</span></a>';
   };
 
@@ -746,7 +767,23 @@
   // true when the list is shown inside the History tab panel (main screen)
   const inTab = () => !!document.getElementById('panel-history');
   const wantRestore = () => location.hash === '#/history/restore';
+  // PP-61: History is opt-in (profile historyOptIn, off by default). Off only hides these views: record() keeps saving
+  // games and nothing is deleted, so turning it on again shows everything.
+  const optedIn = () => !!(window.PLGear && window.PLGear.gear().historyOptIn);
+  function optInHTML(back) {
+    return '<div class="card histoptin" id="histoptin">' + (back ? '<p><a href="#/home/history" class="small">\u2190 Play History</a></p>' : '') + '<h1>\u{1F4D2} Play History</h1>' +
+      '<p class="optlead"><b>Game history is off.</b> You haven\u2019t opted in to see your game history.</p>' +
+      '<p class="small muted">Your games are still saved on this device while it is off, and nothing is deleted. Turn it on to see your games, totals and stats.</p>' +
+      '<button class="btn optbtn" type="button" id="histoptbtn">Enable game history</button>' +
+      '<p class="small muted">You can turn it off again anytime in Settings, Your profile.</p></div>';
+  }
+  function bindOptIn(after) {
+    const b = H.$('#histoptbtn'); if (!b) return;
+    b.onclick = () => { if (window.PLGear) window.PLGear.saveGear({ historyOptIn: true }); H.toast('Game history on'); if (after) after(); };
+  }
+  function gate() { if (optedIn()) return false; H.app.innerHTML = optInHTML(true); bindOptIn(render); return true; }
   function listHTML() {
+    if (!optedIn()) return optInHTML(false);
     const d = load(), list = sorted(d), st = stats(list);
     const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device' + (linkedNow() ? ' and your linked devices' : '') + ', and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Turn on the recovery code or export a file in Settings.</p><div class="row"><a class="btn sm" id="histexp2" href="#/history/backup">Open Backup and recovery</a><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
@@ -758,6 +795,7 @@
       '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || empty) + '</div>';
   }
   function bindList(restore) {
+    if (!H.$('#histadd')) { bindOptIn(); return; }
     H.$('#histadd').onclick = () => { location.hash = '#/history/add'; };
     const bo = H.$('#histbkopen'); if (bo) bo.onclick = backupDialog;
     const later = H.$('#histlater'); if (later) later.onclick = () => { const x = load(); x.remindBase = pendingBackup(x); save(x); render(); };
@@ -768,12 +806,12 @@
   function refreshTab() { const pn = document.getElementById('panel-history'); if (!pn) return; pn.innerHTML = listHTML(); bindList(); }
   function render() {
     if (location.hash === '#/history/add') return renderForm(null);
-    if (location.hash === '#/history/names') return renderNames();
-    if (location.hash === '#/history/stats') return renderStats();
+    if (location.hash === '#/history/names') return gate() || renderNames();
+    if (location.hash === '#/history/stats') return gate() || renderStats();
     const me_ = location.hash.match(/^#\/history\/([a-f0-9]{16,32})\/edit$/);
     if (me_) return renderForm(me_[1]);
     const m = location.hash.match(/^#\/history\/([a-f0-9]{16,32})$/);
-    if (m) return renderOne(m[1]);
+    if (m) return gate() || renderOne(m[1]);
     refreshTab(); refreshSettings();
   }
   function noteBox(id, label, note, ph) {
@@ -785,7 +823,7 @@
     if (!s || s.del) { H.app.innerHTML = '<div class="card"><h1>Not in your history</h1><p><a class="btn sec" href="#/home/history">Back</a></p></div>'; return; }
     const gs = Object.entries(s.games || {}).sort((a, b) => (a[1].rn || 0) - (b[1].rn || 0) || String(a[1].court).localeCompare(String(b[1].court)));
     const place = s.place ? '<span class="small muted"> \u00b7 ' + (s.ended ? 'finished ' : 'currently ') + '#' + s.place + (s.of ? ' of ' + s.of : '') + '</span>' : '';
-    const games = gs.map(([id, g]) => '<div class="histgame' + (g.gone ? ' gone' : '') + '" data-gid="' + H.esc(id) + '"><div class="row"><span class="grow"><b>' + H.esc(g.round) + ' \u00b7 Court ' + H.esc(g.court) + '</b>' + (g.medal ? ' <span class="pill">' + H.esc(g.medal) + '</span>' : '') + '<br><span class="small">' +
+    const games = gs.map(([id, g]) => '<div class="histgame' + (g.gone ? ' gone' : '') + '" data-gid="' + H.esc(id) + '"><div class="row"><span class="grow"><b>' + H.esc(g.round) + ' \u00b7 Court ' + H.esc(g.court) + '</b>' + (g.medal ? ' <span class="pill">' + H.esc(g.medal) + '</span>' : '') + tagsHTML(g) + '<br><span class="small">' +
       (g.kind === 'cutthroat' ? 'Cut-throat with ' + g.partner.map(H.esc).join(' &amp; ') : (g.partner.length ? 'with ' + g.partner.map(H.esc).join(' &amp; ') + ' ' : '') + 'vs ' + g.opp.map(H.esc).join(' &amp; ')) + '</span></span>' +
       '<span class="histscore">' + (g.won === null ? '' : '<span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ') + H.esc(g.score) + '</span></div>' + (g.gone ? '<p class="small muted">This score was cleared in the session.</p>' : ofgHTML(sid, id, g)) +
       noteBox('hn-' + id, 'Note for ' + g.round + ', court ' + g.court, g.note, 'Note (e.g. windy, worked on drops)') + '</div>').join('');
@@ -1073,5 +1111,5 @@
     if (bkOn()) bkSchedule(1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkSchedule(800); });
   }
-  window.PLHistory = { noteChange, followCode, dropShared, rotateCode, bkSchedule, bkOn, init, record, render, isRoute, homeHTML, bindHome, settingsHTML, bindSettings, load, save, mergeAll, stats, bkSync, normCode, analytics };
+  window.PLHistory = { refreshTab, noteChange, followCode, dropShared, rotateCode, bkSchedule, bkOn, init, record, render, isRoute, homeHTML, bindHome, settingsHTML, bindSettings, load, save, mergeAll, stats, bkSync, normCode, analytics };
 })();

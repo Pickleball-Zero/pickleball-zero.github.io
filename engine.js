@@ -698,7 +698,7 @@ function ruleText(min, max) {
 
 // ---------- actions
 const SCORE_EDIT = new Set(['score', 'setScoreAdmin', 'clearScore', 'revertScore']);
-const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'setTopSeed', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames', 'setEvent', 'cancelSession', 'setRsvp']);
+const ADMIN = new Set(['setDate', 'absorbRegistrations', 'revertScore', 'addPlayers', 'updatePlayer', 'removePlayer', 'setTeam', 'setTeams', 'setTopSeed', 'unsetTeam', 'setCourts', 'settings', 'start', 'advance', 'regenUpcoming', 'setNextMode', 'medal', 'cancelMedal', 'clearScore', 'swap', 'startTimer', 'reset', 'deleteSession', 'undo', 'rename', 'setScoreAdmin', 'endSession', 'reopen', 'leavePlayer', 'setMatchBestOf', 'setRating', 'setMaxGames', 'setEvent', 'cancelSession', 'setRsvp', 'setRatedInterest']);
 function act(s, a, isAdmin) {
   const t = a.type;
   if (ADMIN.has(t) && !isAdmin) throw Object.assign(new Error('Organizer link required for that.'), { code: 403 });
@@ -745,6 +745,12 @@ function act(s, a, isAdmin) {
         ch.push(label + ' ' + (v == null ? 'NR' : v));
       }
       if (ch.length) s.log.push({ at: Date.now(), msg: p.name + ' rating: ' + ch.join(', ') + '.' });
+      break;
+    }
+    case 'setRatedInterest': {
+      // PP-61: the player wants rated matches (organizer sets it, or the organizer's own profile after "I'm playing as"). No log line, no new round.
+      const p = s.players.find(x => x.id === a.pid); if (!p) throw new Error('Player not found');
+      if (a.on) p.ratedInterest = true; else delete p.ratedInterest;
       break;
     }
     case 'setMaxGames': {
@@ -881,6 +887,8 @@ function act(s, a, isAdmin) {
     case 'cancelMedal': { const u = upc(s); if (u && u.type === 'medal') s.rounds.splice(s.rounds.indexOf(u), 1); s.nextMode = 'regular'; regenUpcoming(s); break; }
     case 'score': case 'setScoreAdmin': {
       const { r, m } = findMatch(s, a.matchId); if (!m) throw new Error('Game not found.');
+      // PP-61: Rated match / Tournament match on the game (organizer saves only; a player's own picks stay in their Play History)
+      if (isAdmin) for (const k of ['rated', 'tournament']) if (a[k] !== undefined) { if (a[k]) m[k] = true; else delete m[k]; }
       if (!isAdmin && !s.settings.allowPlayerScores) throw Object.assign(new Error('The organizer is entering scores for this session.'), { code: 403 });
       if (!isAdmin && r.status !== 'playing') throw new Error('Only games in the current round can be scored here. Ask the organizer to fix older games.');
       if (!isAdmin) {

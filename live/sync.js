@@ -13,7 +13,8 @@
 //  * Merge: last-write-wins per item id with timestamps, tombstones for removals, optimistic version + retry on conflict.
 // PP-56: the player's own inputs sync too, in the same encrypted blob, as item kinds that older versions keep untouched:
 //    j:<session id> joined sessions (player / spectator entry) and the claim (player token, player id, player code),
-//    a:<poll id> answered polls and the answer token, g:<league id> followed leagues, f:me the profile, r:code the
+//    a:<poll id> answered polls and the answer token, g:<league id> followed leagues, f:me the profile (PP-61: with the
+//    paddle bag, defaultPaddle, ratedInterest and historyOptIn; older versions keep fields they do not know), r:code the
 //    recovery code, h:<id> Play History sessions (h:~names the names block). Claims and answers are kept per device
 //    (d.c[device id]): a device that has none takes the newest one; a device that has its own keeps it. Play History
 //    merges by union (PLHistory.mergeAll), so no game is lost. The profile and the recovery code: newest change wins,

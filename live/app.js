@@ -479,6 +479,73 @@ const saveProfile = (dr, sr, name, g, av) => {
   if (av !== undefined) { const a = avOf(av); if (a.length) o.av = a; else delete o.av; }
   LS.set('pz-profile', o);
 };
+// PP-61: game details in the profile. paddles (the paddle bag), defaultPaddle, ratedInterest and historyOptIn (off by default)
+// live in pz-profile next to the fields above, so linked devices and the recovery copy carry them; older versions keep
+// profile fields they do not know as they are. Turning historyOptIn off only hides the History view: games are still
+// recorded and nothing is deleted.
+const RATED_LABEL = 'Rated match';
+const ratedPlural = () => { const p = RATED_LABEL + (/match$/i.test(RATED_LABEL) ? 'es' : 's'); return /^[A-Z][a-z]/.test(p) ? p.charAt(0).toLowerCase() + p.slice(1) : p; };
+const PADDLE_MAX = 40, BAG_MAX = 20;
+const cleanPaddle = v => String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, PADDLE_MAX);
+function gearOf(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {}, seen = new Set(), paddles = [];
+  if (Array.isArray(p.paddles)) for (const x of p.paddles) { const n = cleanPaddle(x), k = n.toLowerCase(); if (n && !seen.has(k) && paddles.length < BAG_MAX) { seen.add(k); paddles.push(n); } }
+  const d = cleanPaddle(p.defaultPaddle).toLowerCase(), def = (d && paddles.find(x => x.toLowerCase() === d)) || paddles[0] || null;
+  return { paddles, defaultPaddle: def, ratedInterest: p.ratedInterest === true, historyOptIn: p.historyOptIn === true };
+}
+const gear = () => gearOf(LS.get('pz-profile', null));
+function saveGear(patch) {
+  const raw = LS.get('pz-profile', null), o = Object.assign({}, raw && typeof raw === 'object' ? raw : {}, patch), g = gearOf(o);
+  if (g.paddles.length) { o.paddles = g.paddles; o.defaultPaddle = g.defaultPaddle; } else { delete o.paddles; delete o.defaultPaddle; }
+  o.ratedInterest = g.ratedInterest; o.historyOptIn = g.historyOptIn;
+  LS.set('pz-profile', o); gearChanged();
+  return g;
+}
+function gearChanged() {
+  if ($('#pf-gear')) { $('#pf-gear').outerHTML = gearHTML(); bindGear(); }
+  try { if (window.PLHistory && window.PLHistory.refreshTab) window.PLHistory.refreshTab(); } catch (e) { }
+}
+// Game details on a score (session games and pickup games): the paddle used (from the bag, the default first), Rated match
+// and Tournament match. o.chip = the soft suggestion line (organized sessions only); it never checks anything by itself.
+function gameFieldsHTML(v, o) {
+  v = v || {}; o = o || {};
+  const g = gear(), pad = v.paddle !== undefined && v.paddle !== null ? v.paddle : (g.defaultPaddle || '');
+  const list = g.paddles.slice(); if (pad && !list.includes(pad)) list.push(pad); // a paddle no longer in the bag stays on an old game
+  return '<fieldset class="gfset" id="gfset"><legend class="small muted">Game details (optional)</legend>' +
+    (o.chip ? '<button type="button" class="gfchip" id="gfchip" aria-pressed="' + !!v.rated + '">' + esc(o.chip) + '</button>' : '') +
+    (!REMOTE ? '' : '<label class="gfpad" for="gfpaddle"><span>Paddle used</span><select id="gfpaddle" class="gfsel"><option value="">None / not set</option>' + list.map(x => '<option value="' + esc(x) + '"' + (x === pad ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
+    (g.paddles.length ? '' : '<p class="small muted gfhint" id="gfhint">Add paddles to your bag in Settings, Your profile, to pick one here.</p>')) +
+    '<label class="chk"><input type="checkbox" id="gfrated"' + (v.rated ? ' checked' : '') + '> ' + esc(RATED_LABEL) + '</label>' +
+    '<label class="chk"><input type="checkbox" id="gftourn"' + (v.tournament ? ' checked' : '') + '> Tournament match</label></fieldset>';
+}
+function bindGameFields(root) {
+  const chip = root.querySelector('#gfchip'), cb = root.querySelector('#gfrated'); if (!chip || !cb) return;
+  const mark = () => chip.setAttribute('aria-pressed', String(cb.checked));
+  chip.onclick = () => { cb.checked = true; mark(); }; cb.addEventListener('change', mark);
+}
+function readGameFields(root) { const p = root.querySelector('#gfpaddle'), r = root.querySelector('#gfrated'), t = root.querySelector('#gftourn'); return { paddle: p && p.value ? cleanPaddle(p.value) || null : null, rated: !!(r && r.checked), tournament: !!(t && t.checked) }; }
+// What this phone picked for a session game (pz-gf, this device only): Play History picks it up when the game is recorded.
+const GF_KEY = 'pz-gf';
+const gfGet = (sid, mid) => { const m = LS.get(GF_KEY, null); return (m && m[sid + ':' + mid]) || null; };
+function gfPut(sid, mid, v) {
+  const m = LS.get(GF_KEY, null) || {}, k = sid + ':' + mid, prev = m[k] || null;
+  if (v) m[k] = Object.assign({}, v, { at: Date.now() }); else delete m[k];
+  const ks = Object.keys(m); if (ks.length > 300) ks.sort((a, b) => (m[a].at || 0) - (m[b].at || 0)).slice(0, ks.length - 300).forEach(x => delete m[x]);
+  LS.set(GF_KEY, m); return prev;
+}
+// Checked-in players (active, not removed) who want rated matches. This phone's own player counts from the profile too.
+function ratedInterestCount() {
+  if (!S || !Array.isArray(S.players)) return 0;
+  const mine = me(), on = gear().ratedInterest;
+  return S.players.filter(p => p && p.active && !p.removed && (p.ratedInterest === true || (on && mine && p.id === mine))).length;
+}
+const ratedChip = () => ratedInterestCount() >= 2 ? '2+ players here are interested in ' + ratedPlural() + '. Mark as ' + RATED_LABEL + '?' : '';
+// The organizer's own player record follows the profile (after "I'm playing as").
+async function pushRatedInterest(pid) {
+  if (!REMOTE || !route || route.view !== 'admin' || !pid || !S || S.ended) return;
+  const want = gear().ratedInterest; if (!!P(pid).ratedInterest === want) return;
+  try { await act({ type: 'setRatedInterest', pid, on: want }, true); } catch (e) { }
+}
 // "Tue, Thu evenings · Sat mornings": days with the same times are grouped, Monday first.
 const AV_DAYS = [1, 2, 3, 4, 5, 6, 0], AV_DS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], AV_DL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const AV_BLOCKS = [['Morning', 'before 12 PM', 'mornings'], ['Afternoon', '12–5 PM', 'afternoons'], ['Evening', '5 PM+', 'evenings']];
@@ -579,6 +646,7 @@ function openRating(pid) {
     <p class="small muted">Self-reported DUPR-style level. NR = not rated.${(S.claimed || []).includes(pid) ? ' This player can also change it from their phone.' : ''}</p>${rpHTML('org')}
     <div id="rateerr" class="warnbox" hidden></div>
     <div class="row small" id="ratemaxrow" style="margin-top:10px"><span class="grow">Game limit: <b>${maxOf(p) == null ? 'No limit' : 'max ' + maxOf(p)}</b></span><button type="button" class="btn sec sm" id="ratemax">${maxOf(p) == null ? 'Set a game limit' : 'Change'}</button></div>
+    <label class="chk" id="rateirow"><input type="checkbox" id="rateri"${p.ratedInterest ? ' checked' : ''}> Interested in ${esc(ratedPlural())}</label>
     <div class="row" style="margin-top:12px"><button type="button" class="btn grow" id="rateok">Save</button><button type="button" class="btn bad" id="rateclear">Clear (NR)</button><button type="button" class="btn sec" id="ratecancel2">Cancel</button></div></div>`;
   const close = () => { modal.hidden = true; modal.innerHTML = ''; delete RPS.org; };
   rpBind(modal);
@@ -587,6 +655,7 @@ function openRating(pid) {
   $('#rateok').onclick = () => { if (rpErr('org')) { const b = $('#rateerr'); b.hidden = false; b.textContent = 'Use a number from 2.000 to 8.000, or pick a level.'; return; } go({ type: 'setRating', pid, dr: RPS.org.dr, sr: RPS.org.sr }); };
   $('#rateclear').onclick = () => go({ type: 'setRating', pid, dr: null, sr: null });
   $('#ratemax').onclick = () => { close(); openMaxGames(pid); };
+  $('#rateri').onchange = async e => { const on = e.target.checked; try { await act({ type: 'setRatedInterest', pid, on }, true); toast(on ? 'Marked as interested in ' + ratedPlural() : 'Interest in ' + ratedPlural() + ' cleared'); } catch (er) { e.target.checked = !on; } };
 }
 // Organizer: set, change or clear a player's game limit. The scheduler sits them out once they have played that many games.
 function openMaxGames(pid) {
@@ -610,6 +679,7 @@ function openMaxGames(pid) {
   };
   const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
+window.PLGear = { RATED_LABEL, ratedPlural, gear, saveGear, cleanPaddle, fieldsHTML: gameFieldsHTML, bindFields: bindGameFields, readFields: readGameFields, gfGet };
 window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS, usual: () => profile().av, usualSummary };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
@@ -1058,6 +1128,7 @@ async function orgClaim(pid) {
     const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: code, p_player_id: pid });
     LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); historyBackfill(r.player);
     const modal = $('#modal'); modal.hidden = true; modal.innerHTML = '';
+    await pushRatedInterest(r.player);
     toast(`You're playing as ${r.name}`); render(); load();
   } catch (e) { toast(e.status === 409 ? 'Just taken on another phone, pick another.' : ((e && e.message) || 'Could not pick that name.'), 4500); openOrgPick(); load(); }
 }
@@ -1153,6 +1224,7 @@ function openScore(mid) {
   modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${m.status === 'final' ? 'Edit score' : 'Enter score'}"><h2 style="margin-top:0">${m.status === 'final' ? '✏️ Edit ' : ''}Court ${esc(m.court)} score</h2><p class="small muted">Game to ${S.settings.gameTo}, win by ${S.settings.winBy}.</p>${sides}
   ${ct ? '' : `<label class="chk"><input type="checkbox" id="capped" ${m.capped ? 'checked' : ''}> Time cap (game ended early on time)</label>`}
   ${admin ? `<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>` : ''}
+  ${gameFieldsHTML(gfGet(S.id, m.id) || { rated: !!m.rated, tournament: !!m.tournament }, { chip: ratedChip() })}
   <div id="scerr" class="warnbox" hidden></div>
   <div class="row" style="margin-top:12px"><button class="btn grow" id="scsave">Save score</button><button class="btn sec" id="sccancel">Cancel</button></div></div>`;
   const close = () => { modal.hidden = true; modal.innerHTML = ''; };
@@ -1168,14 +1240,17 @@ function openScore(mid) {
   modal.querySelectorAll('input[type=number]').forEach(i => { i.onfocus = () => i.select(); i.oninput = markChips; });
   markChips();
   if (!ct) bindQuickPick(m, () => !!($('#capped') && $('#capped').checked), () => !!($('#force') && $('#force').checked), false);
+  bindGameFields(modal);
   let baseAt = m.at;
   const save = async (over) => {
     const a = { type: admin ? 'setScoreAdmin' : 'score', matchId: m.id, by: admin ? 'Organizer' : (me() ? P(me()).name : 'Player'), baseAt: over ? over : baseAt };
     if (ct) a.scores = [0, 1, 2].map(i => +$('#sc' + i).value); else { a.s1 = +$('#sc0').value; a.s2 = +$('#sc1').value; a.capped = $('#capped').checked; if (admin) a.force = $('#force').checked; }
+    const gfv = readGameFields(modal); if (admin) { a.rated = gfv.rated; a.tournament = gfv.tournament; }
+    const gfPrev = gfPut(S.id, m.id, gfv);
     const btn = $('#scsave'); btn.disabled = true;
-    try { const j = await act(a, true); toast(j && j.queued ? 'No signal: score kept on this phone, it sends by itself' : 'Score saved ✓', j && j.queued ? 4000 : 2600); close(); }
+    try { const j = await act(a, true); historyBackfill(me()); toast(j && j.queued ? 'No signal: score kept on this phone, it sends by itself' : 'Score saved ✓', j && j.queued ? 4000 : 2600); close(); }
     catch (e) {
-      btn.disabled = false;
+      gfPut(S.id, m.id, gfPrev); btn.disabled = false;
       const box = $('#scerr'); box.hidden = false;
       if (e.status === 409 && e.data && e.data.current) { const c = e.data.current; box.innerHTML = `${esc(e.message)} <div class="row" style="margin-top:8px"><button class="btn warn sm" id="screp">Replace with mine</button><button class="btn sec sm" id="sckeep">Keep theirs</button></div>`; $('#screp').onclick = () => save(c.at); $('#sckeep').onclick = close; }
       else { box.textContent = e.message; if (/time cap/i.test(e.message) && $('#capped')) box.innerHTML += ' <button class="btn sm sec" id="capnow">It was a time cap</button>', $('#capnow').onclick = () => { $('#capped').checked = true; save(); }; }
@@ -1266,6 +1341,7 @@ function openSeries(mid) {
     <div class="seriesbox" aria-live="polite"><div class="small"><b>${t1}</b> ${w1}–${w2} <b>${t2}</b></div>${gs.length ? `<p class="small muted" style="margin:6px 0 2px">Change any game below, or ✕ to remove it, then tap Save changes.</p><div class="gamelist">${gs.map(rowHTML).join('')}</div>` : '<p class="small muted">No games yet.</p>'}${decided ? `<p><span class="pill ok">Series decided</span> ${w1 > w2 ? t1 : t2} won ${Math.max(w1, w2)}–${Math.min(w1, w2)}.</p>` : ''}</div>
     ${decided ? '' : `<h3 style="margin:10px 0 0">Game ${gs.length + 1}</h3>${quickPickHTML(m, 0, 0)}<label class="chk"><input type="checkbox" id="capped"> Time cap (this game ended early on time)</label>${admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}`}
     ${decided && admin ? '<label class="chk"><input type="checkbox" id="force"> Organizer override (skip score rules)</label>' : ''}
+    ${gameFieldsHTML(gfGet(S.id, m.id) || { rated: !!m.rated, tournament: !!m.tournament }, { chip: ratedChip() })}
     <div id="scerr" class="warnbox" hidden></div>
     <div class="row" style="margin-top:12px">${decided ? '' : `<button class="btn grow" id="scsave">Save game ${gs.length + 1}</button>`}${gs.length ? `<button class="btn ${decided ? 'grow' : 'sec'}" id="scedit">Save changes</button>` : ''}${gs.length ? '<button class="btn sec" id="scundo">Remove last game</button>' : ''}<button class="btn sec" id="sccancel">${decided ? 'Done' : 'Close'}</button></div></div>`;
     $('#sccancel').onclick = close; modal.onclick = e => { if (e.target === modal) close(); };
@@ -1275,11 +1351,14 @@ function openSeries(mid) {
     modal.querySelectorAll('input[type=number]').forEach(i => { i.onfocus = () => i.select(); i.oninput = markChips; });
     markChips();
     if ($('#scw0')) bindQuickPick(m, () => !!($('#capped') && $('#capped').checked), () => !!($('#force') && $('#force').checked), true);
+    bindGameFields(modal);
     const send = async (games, baseAt) => {
       const { m: cur0 } = find();
       const a = { type: admin ? 'setScoreAdmin' : 'score', matchId: mid, by: admin ? 'Organizer' : (me() ? P(me()).name : 'Player'), baseAt: baseAt != null ? baseAt : (cur0 ? cur0.at : null), games };
       if (admin && $('#force')) a.force = $('#force').checked;
-      return act(a, true);
+      const gfv = readGameFields(modal); if (admin) { a.rated = gfv.rated; a.tournament = gfv.tournament; }
+      const gfPrev = gfPut(S.id, mid, gfv);
+      try { const j = await act(a, true); historyBackfill(me()); return j; } catch (e) { gfPut(S.id, mid, gfPrev); throw e; }
     };
     const fail = (e, games) => {
       const box = $('#scerr'); box.hidden = false;
@@ -2215,7 +2294,7 @@ function profileCardHTML() {
     return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
     <p class="small muted">Saved on this device, and copied to your linked devices and your recovery copy if you use them. It fills in your name and skill level when you join a session or answer a poll, and your usual times can mark a poll for you with one tap.</p>
     <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div><div><dt>Usual availability</dt><dd id="pf-av">${p.av.length ? esc(usualSummary(p.av)) : '<span class="muted">Not set</span>'}</dd></div></dl>
-    <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div></div>`;
+    <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div>${REMOTE ? gearHTML() : ''}</div>`;
   }
   return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
     <label for="pf-nameinp"><b>Name</b></label>
@@ -2225,6 +2304,37 @@ function profileCardHTML() {
     ${availEditHTML(setDraft.av)}
     <div class="small warnbox" id="pf-err" role="alert" hidden></div>
     <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="pf-save">Save profile</button><button type="button" class="btn sec" id="pf-cancel">Cancel</button></div></div>`;
+}
+// PP-61: paddle bag and preferences (saved right away, no Edit step).
+function gearHTML() {
+  const g = gear();
+  const rows = g.paddles.map((x, i) => { const d = x === g.defaultPaddle; return `<li class="padrow${d ? ' def' : ''}" data-paddle="${esc(x)}"><span class="grow padname">${esc(x)}</span>${d ? '<span class="pill ok paddef">Default</span>' : `<button type="button" class="btn sec sm" data-paddef="${i}" aria-label="Make ${esc(x)} the default paddle">Make default</button>`}<button type="button" class="btn bad sm padrm" data-padrm="${i}" aria-label="Remove ${esc(x)}">Remove</button></li>`; }).join('');
+  return `<div class="pfgear" id="pf-gear"><h3>🏓 Paddle bag</h3>
+  ${rows ? `<ul class="padlist" id="pf-padlist">${rows}</ul>` : '<p class="small muted" id="pf-padempty">No paddles yet. Add the ones you play with; the first one becomes your default.</p>'}
+  <div class="row padadd"><input id="pf-padinp" class="grow" type="text" maxlength="${PADDLE_MAX}" autocomplete="off" placeholder="Paddle name" aria-label="Paddle name"><button type="button" class="btn sec" id="pf-padadd">Add</button></div>
+  <p class="small err" id="pf-paderr" role="alert" hidden></p>
+  <h3>Preferences</h3>
+  <label class="chk tgl" for="pf-rated"><input type="checkbox" id="pf-rated"${g.ratedInterest ? ' checked' : ''}><span>Interested in ${esc(ratedPlural())}</span></label>
+  <label class="chk tgl" for="pf-histopt"><input type="checkbox" id="pf-histopt"${g.historyOptIn ? ' checked' : ''}><span>Show my game history<br><span class="small muted">Off by default. Off only hides the History tab: your games keep being saved and nothing is deleted.</span></span></label></div>`;
+}
+function bindGear() {
+  const box = $('#pf-gear'); if (!box) return;
+  const inp = $('#pf-padinp'), err = $('#pf-paderr');
+  const add = () => {
+    const n = cleanPaddle(inp.value), g = gear(); err.hidden = true;
+    const bad = !n ? 'Type a paddle name.' : g.paddles.some(x => x.toLowerCase() === n.toLowerCase()) ? 'That paddle is already in your bag.' : g.paddles.length >= BAG_MAX ? 'Your bag is full (' + BAG_MAX + ' paddles).' : '';
+    if (bad) { err.hidden = false; err.textContent = bad; inp.focus(); return; }
+    saveGear({ paddles: g.paddles.concat(n), defaultPaddle: g.defaultPaddle || n }); toast('Paddle added'); const i2 = $('#pf-padinp'); if (i2) i2.focus();
+  };
+  $('#pf-padadd').onclick = add; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  box.querySelectorAll('[data-paddef]').forEach(b => b.onclick = () => { const g = gear(), x = g.paddles[+b.dataset.paddef]; if (x) { saveGear({ defaultPaddle: x }); toast('Default paddle: ' + x); } });
+  box.querySelectorAll('[data-padrm]').forEach(b => b.onclick = () => {
+    const g = gear(), i = +b.dataset.padrm, x = g.paddles[i]; if (x == null) return;
+    const rest = g.paddles.filter((_, j) => j !== i), def = x === g.defaultPaddle ? (rest[i] || rest[i - 1] || null) : g.defaultPaddle;
+    saveGear({ paddles: rest, defaultPaddle: def }); toast('Paddle removed');
+  });
+  $('#pf-rated').onchange = e => { saveGear({ ratedInterest: e.target.checked }); toast(e.target.checked ? 'Interested in ' + ratedPlural() : 'Not looking for ' + ratedPlural()); };
+  $('#pf-histopt').onchange = e => { saveGear({ historyOptIn: e.target.checked }); toast(e.target.checked ? 'Game history on' : 'Game history hidden. Your games are kept.'); };
 }
 // Usual availability editor: one row per day (Monday first), three toggles per row, each at least 48 px tall.
 function availEditHTML(av) {
@@ -2237,6 +2347,7 @@ function availEditHTML(av) {
 }
 function bindProfileCard() {
   const card = $('#setprofile'); if (!card) return;
+  bindGear();
   const redraw = () => { card.outerHTML = profileCardHTML(); bindProfileCard(); };
   const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g, av: p.av.slice() }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
   const inp = $('#pf-nameinp'); if (!inp) return;
@@ -2272,7 +2383,7 @@ function dataInfoHTML() {
   return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
   <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
   <h3>On this phone</h3>
-  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level and usual availability), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level, usual availability, paddle bag and game preferences), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
   <h3>On your linked devices</h3>
   <p>If you link devices (Your devices, above), they share what you organize (with the organizer links), the sessions you joined or follow (with the player you picked, so the other device shows who you are and can act as that player), your poll answers, your profile and your Play History. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. If two devices picked different players in the same session, or answered a poll as different people, each device keeps its own. Play History is combined, so no game is lost. Your theme choice stays on each device.</p>
   <h3>Your recovery code</h3>

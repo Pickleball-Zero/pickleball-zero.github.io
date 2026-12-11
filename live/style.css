@@ -581,3 +581,15 @@ body.hometabbed .toast.hdr,body.hometabbed .toast.top{bottom:auto}
 .homeprevbtn .chev{flex:0 0 auto;width:10px;height:10px;margin:0 8px 4px 0;border-right:3px solid currentColor;border-bottom:3px solid currentColor;transform:rotate(45deg);transition:transform .15s}
 .homeprevbtn[aria-expanded=true] .chev{transform:rotate(-135deg);margin-bottom:-4px}
 #home-previous-list{margin-top:6px}
+/* PP-61: paddle bag, preferences, game details, history opt-in */
+.pfgear{margin-top:14px;border-top:1px solid var(--line);padding-top:6px}.pfgear h3{margin:12px 0 6px;font-size:16px}
+.padlist{list-style:none;margin:0 0 8px;padding:0}.padrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}.padrow:last-child{border-bottom:0}
+.padrow .btn.sm,.padadd .btn{min-height:44px}.padname{font-weight:600;word-break:break-word;min-width:6em}.padadd input{min-height:44px;font-size:16px}
+label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-top:1px}
+.gfset{border:1px solid var(--line);border-radius:12px;padding:6px 12px 4px;margin:12px 0 0;min-width:0}.gfset legend{padding:0 4px}
+.gfpad{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:44px}.gfsel{min-height:44px;font-size:16px;flex:1;min-width:9em}
+.gfhint{margin:2px 0 4px}
+.gfchip{display:block;width:100%;min-height:44px;margin:6px 0;padding:8px 12px;border-radius:12px;border:1px dashed var(--poll);background:transparent;color:var(--ink);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.gfchip[aria-pressed=true]{border-style:solid;background:var(--chip)}.gfchip[aria-pressed=true]::before{content:"\2713  "}
+.gtags{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:6px;vertical-align:middle}.pill.gtag{font-size:12px;border:1px solid var(--line)}
+.histoptin{border-left:4px solid var(--poll)}.histoptin .optbtn{min-height:48px;width:100%;margin:6px 0 4px}

@@ -1967,6 +1967,19 @@ function mineRow(s, state) {
   return `<div class="row minerow sesscard${d && d.cancelled ? ' cancelledcard' : ''}" data-sid="${esc(s.id)}" data-role="${role}" data-ans="${state === 'gone' ? '' : ans}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${openHref}"><b>${esc(s.name || 'Session')}</b></a></span><span class="sdl sdpills">${label}</span>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 function bindMineList() {
+  app.querySelectorAll('#playfilter .pfpill').forEach(b => {
+    b.onclick = () => {
+      const t = b.dataset.pftype;
+      playSel = !t ? [] : playSel.includes(t) ? playSel.filter(x => x !== t) : playSel.concat(t);
+      rerenderHomeList();
+    };
+  });
+  const pb = $('#home-previous-btn');
+  if (pb) pb.onclick = () => {
+    const open = pb.getAttribute('aria-expanded') !== 'true', box = $('#home-previous-list');
+    pb.setAttribute('aria-expanded', String(open)); if (box) box.hidden = !open; playPast = open;
+    try { sessionStorage.setItem('pz-play-past', open ? '1' : '0'); } catch (e) { }
+  };
   app.querySelectorAll('[data-forget]').forEach(b => {
     b.onclick = ev => {
       ev.preventDefault(); ev.stopPropagation();
@@ -2028,33 +2041,50 @@ async function refreshMineList() {
   if (detStale) { detStale = false; refreshDetails(); }
 }
 // The home list (PP-57: the Play tab). Needs your reply (polls this device has not answered), Current (in progress, highlighted),
-// Upcoming (sessions with a future date, then open polls you answered or organize), Leagues, Past (ended sessions, polls and
-// leagues that are gone). Empty groups are hidden; with nothing at all the Play tab shows a short note and a way to Create.
+// Open Polls (polls you answered or organize, kept open long term), Upcoming (sessions with a future date), Leagues, Past (ended sessions,
+// polls and leagues that are gone; folded by default). Quick filter pills (PP-59) show when more than one type is present. Empty groups are hidden; with nothing at all the Play tab shows a short note and a way to Create.
 // Sessions created from a poll this device answered appear here too, with a one-tap Join (see live/poll.js).
 const homeStates = {};
+// PP-59: quick filter pills (multi-select: tap several types to see them together; All clears the choice) and the Past group, collapsed
+// by default (the choice is kept for the browser session). playSel holds the selected type codes: s = sessions, p = polls, l = leagues.
+const PLAY_TYPES = [['s', 'Sessions'], ['p', 'Polls'], ['l', 'Leagues']];
+let playSel = [], playPast = null;
+try { const v = sessionStorage.getItem('pz-play-past'); playPast = v === '1' ? true : v === '0' ? false : null; } catch (e) { }
 function homeListHTML() {
   const mine = LS.get('pz-mine', []);
   const ids = new Set(mine.map(x => x.id));
   const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
-  const wrap = x => ({ at: x.at, html: () => x.html });
+  const wrap = t => x => ({ at: x.at, t, html: () => x.html });
   const polls = pollsOn() && window.PLPollUI.playItems ? window.PLPollUI.playItems(pollHelpers()) : [];
   const lgs = leaguesOn() && window.PLLeagueUI.playItems ? window.PLLeagueUI.playItems(leagueHelpers()) : [];
   if (!mine.length && !extra.length && !polls.length && !lgs.length) return REMOTE ? '<div id="minelist">' + playEmptyHTML() + '</div>' : '';
   const dets = sdetAll();
-  const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(Object.assign({}, s, { cancelled: !!(dets[s.id] && dets[s.id].cancelled) })), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
-    .concat(extra.map(x => { const f = window.PLPollUI.fitOf ? window.PLPollUI.fitOf(pollHelpers(), x) : null; return { b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, fit: f && f.state === 'whole' ? 0 : 1, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) }; }));
+  const items = mine.map(s => ({ t: 's', b: s.gone ? 'previous' : sessionBucket(Object.assign({}, s, { cancelled: !!(dets[s.id] && dets[s.id].cancelled) })), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
+    .concat(extra.map(x => { const f = window.PLPollUI.fitOf ? window.PLPollUI.fitOf(pollHelpers(), x) : null; return { t: 's', b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, fit: f && f.state === 'whole' ? 0 : 1, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) }; }));
   const key = x => (x.s.date || '') + ' ' + (x.s.time || '');
   const byAt = (p, q) => (q.at || 0) - (p.at || 0);
-  const cur = items.filter(x => x.b === 'current').sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
-  // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time; open polls after the sessions.
-  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0))
-    .concat(polls.filter(p => !p.needs && !p.past).sort(byAt).map(wrap));
-  const prev = items.filter(x => x.b === 'previous').sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0))
-    .concat(polls.filter(p => p.past).sort(byAt).map(wrap), lgs.filter(l => l.past).sort(byAt).map(wrap));
-  const reply = polls.filter(p => p.needs).sort(byAt).map(wrap);
-  const leagues = lgs.filter(l => !l.past).sort(byAt).map(wrap);
+  // Which types does this device have at all? The pill bar only shows with two or more; a stale choice is dropped.
+  const have = { s: items.length > 0, p: polls.length > 0, l: lgs.length > 0 };
+  const avail = PLAY_TYPES.map(x => x[0]).filter(t => have[t]);
+  let sel = playSel.filter(t => avail.includes(t));
+  if (avail.length < 2 || sel.length >= avail.length) sel = [];
+  playSel = sel;
+  const on = x => !sel.length || sel.includes(x.t);
+  const cur = items.filter(x => x.b === 'current' && on(x)).sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
+  // Open Polls: polls this device answered or organizes, in their own group above Upcoming (they stay open long term, so they are not dated events).
+  const openPolls = polls.filter(p => !p.needs && !p.past).map(wrap('p')).filter(on).sort(byAt);
+  // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time.
+  const up = items.filter(x => x.b === 'upcoming' && on(x)).sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0));
+  const prev = items.filter(x => x.b === 'previous' && on(x)).sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0))
+    .concat(polls.filter(p => p.past).map(wrap('p')).filter(on).sort(byAt), lgs.filter(l => l.past).map(wrap('l')).filter(on).sort(byAt));
+  const reply = polls.filter(p => p.needs).map(wrap('p')).filter(on).sort(byAt);
+  const leagues = lgs.filter(l => !l.past).map(wrap('l')).filter(on).sort(byAt);
   const sec = (id, cls, title, list, note) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${note || ''}${list.map(x => x.html()).join('')}</section>` : '';
-  return `<div id="minelist">${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${sec('home-previous', 'card', 'Past', prev)}
+  const pills = avail.length > 1 ? `<div class="playfilter" id="playfilter" role="group" aria-label="Show on Play"><button type="button" class="pfpill" data-pfall aria-pressed="${!sel.length}">All</button>${PLAY_TYPES.filter(x => have[x[0]]).map(([t, n]) => `<button type="button" class="pfpill" data-pftype="${t}" aria-pressed="${sel.includes(t)}">${n}</button>`).join('')}</div>` : '';
+  // Past stays folded until tapped; with a filter on and nothing else to show it opens by itself so the list is not empty.
+  const pastOpen = playPast != null ? playPast : (sel.length > 0 && !(reply.length || cur.length || openPolls.length || up.length || leagues.length));
+  const past = prev.length ? `<section class="homesec homeprev card" id="home-previous"><h2><button type="button" class="homeprevbtn" id="home-previous-btn" aria-expanded="${pastOpen}" aria-controls="home-previous-list"><span>Past (${prev.length})</span><span class="chev" aria-hidden="true"></span></button></h2><div id="home-previous-list"${pastOpen ? '' : ' hidden'}>${prev.map(x => x.html()).join('')}</div></section>` : '';
+  return `<div id="minelist">${pills}${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-polls', 'homepolls card', 'Open Polls', openPolls)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${past}
   <p class="small muted homenote">Your sessions, polls and leagues on this device. This list lives on this phone or computer. Removing an entry here does not delete it for anyone else.</p></div>`;
 }
 function playEmptyHTML() {
@@ -2063,12 +2093,15 @@ function playEmptyHTML() {
 }
 function rerenderHomeList() {
   if (!route || route.view !== 'home') return;
+  // A redraw (live refresh, filter pill, remove) keeps keyboard focus on the Past button or filter pill it was on.
+  const fa = document.activeElement, fk = fa && fa.closest && fa.closest('#minelist') ? (fa.id ? '#' + fa.id : fa.dataset && fa.dataset.pftype ? '[data-pftype="' + fa.dataset.pftype + '"]' : fa.hasAttribute && fa.hasAttribute('data-pfall') ? '[data-pfall]' : '') : '';
   const box = $('#minelist'); const html = homeListHTML();
   if (box) box.outerHTML = html || ''; else if (html) { const c = app.querySelector('.card'); if (c) c.insertAdjacentHTML('afterend', html); }
   bindMineList();
   if (pollsOn()) { if (window.PLPollUI.bindList) window.PLPollUI.bindList(pollHelpers()); else window.PLPollUI.bindRows(pollHelpers()); }
   if (leaguesOn() && window.PLLeagueUI.bindList) window.PLLeagueUI.bindList(leagueHelpers());
   bindGoHome();
+  if (fk) { const again = $('#minelist ' + fk); if (again && again !== document.activeElement) again.focus(); }
 }
 function bindGoHome() { app.querySelectorAll('[data-gohome]').forEach(b => { b.onclick = ev => { ev.preventDefault(); goTab(b.dataset.gohome); }; }); }
 

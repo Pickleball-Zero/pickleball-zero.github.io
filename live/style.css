@@ -1,5 +1,5 @@
-:root{--bg:#f4f6f3;--card:#fff;--ink:#0d1b14;--muted:#4a5a51;--line:#c9d3cc;--brand:#0b5d3b;--brand2:#0e7a4d;--accent:#d9f24a;--warn:#b54708;--warnbg:#fff4e5;--bad:#b42318;--ok:#067647;--t1:#1849a9;--t2:#a3360f;--chip:#e7ede9}
-[data-theme=dark]{--bg:#0c1210;--card:#16201b;--ink:#f2f7f4;--muted:#a9bab0;--line:#2d3b34;--brand:#3ccf8e;--brand2:#5fe0a5;--accent:#d9f24a;--warn:#fdb022;--warnbg:#2b2112;--bad:#f97066;--ok:#47cd89;--t1:#84adff;--t2:#fdac74;--chip:#22302a}
+:root{--poll:#0e7490;--bg:#f4f6f3;--card:#fff;--ink:#0d1b14;--muted:#4a5a51;--line:#c9d3cc;--brand:#0b5d3b;--brand2:#0e7a4d;--accent:#d9f24a;--warn:#b54708;--warnbg:#fff4e5;--bad:#b42318;--ok:#067647;--t1:#1849a9;--t2:#a3360f;--chip:#e7ede9}
+[data-theme=dark]{--poll:#4fd1c5;--bg:#0c1210;--card:#16201b;--ink:#f2f7f4;--muted:#a9bab0;--line:#2d3b34;--brand:#3ccf8e;--brand2:#5fe0a5;--accent:#d9f24a;--warn:#fdb022;--warnbg:#2b2112;--bad:#f97066;--ok:#47cd89;--t1:#84adff;--t2:#fdac74;--chip:#22302a}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;font:17px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
 a{color:var(--brand)}
@@ -561,4 +561,20 @@ body.hometabbed .toast.hdr,body.hometabbed .toast.top{bottom:auto}
 [data-theme=dark] .avc[aria-pressed=true]{color:#06130d}
 .avc:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 .pusual{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 4px}.pusualmsg{flex-basis:100%;margin:0;font-weight:700;color:var(--brand)}
-
+/* PP-59: Play tab. Quick filter pills, Open Polls accent, stronger item dividers, folded Past. */
+.playfilter{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.pfpill{min-height:44px;min-width:44px;padding:8px 12px;border-radius:22px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.pfpill[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+[data-theme=dark] .pfpill[aria-pressed=true]{color:#06130d}
+.pfpill[aria-pressed=true]::before{content:"\2713\00a0"}
+.homesec .minerow:not(.fit-whole):not(.fit-part){padding:14px 0;border-bottom:2px solid color-mix(in srgb,var(--ink) 16%,var(--line))}
+.homesec .minerow:not(.fit-whole):not(.fit-part):last-child{border-bottom:0;padding-bottom:6px}
+.homesec.homepolls{border:1px solid color-mix(in srgb,var(--poll) 45%,var(--line));border-left:6px solid var(--poll);background:linear-gradient(180deg,color-mix(in srgb,var(--poll) 10%,var(--card)),var(--card))}
+.homesec.homepolls h2{color:var(--poll)}
+.homesec.homeprev{background:color-mix(in srgb,var(--bg) 55%,var(--card));border-color:color-mix(in srgb,var(--line) 70%,transparent)}
+.homesec.homeprev h2{margin:0}
+.homeprevbtn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:0;margin:0;background:transparent;border:0;font:inherit;font-size:21px;font-weight:700;color:var(--muted);cursor:pointer;text-align:left}
+.homeprevbtn:focus-visible,.pfpill:focus-visible{outline:3px solid var(--brand);outline-offset:2px;border-radius:10px}
+.homeprevbtn .chev{flex:0 0 auto;width:10px;height:10px;margin:0 8px 4px 0;border-right:3px solid currentColor;border-bottom:3px solid currentColor;transform:rotate(45deg);transition:transform .15s}
+.homeprevbtn[aria-expanded=true] .chev{transform:rotate(-135deg);margin-bottom:-4px}
+#home-previous-list{margin-top:6px}

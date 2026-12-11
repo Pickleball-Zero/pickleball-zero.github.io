@@ -3467,7 +3467,7 @@ const saveProfile = (dr, sr, name, g, av) => {
 // live in pz-profile next to the fields above, so linked devices and the recovery copy carry them; older versions keep
 // profile fields they do not know as they are. Turning historyOptIn off only hides the History view: games are still
 // recorded and nothing is deleted.
-const RATED_LABEL = 'Rated match';
+const RATED_LABEL = 'DUPR match';
 const ratedPlural = () => { const p = RATED_LABEL + (/match$/i.test(RATED_LABEL) ? 'es' : 's'); return /^[A-Z][a-z]/.test(p) ? p.charAt(0).toLowerCase() + p.slice(1) : p; };
 const PADDLE_MAX = 40, BAG_MAX = 20;
 const cleanPaddle = v => String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, PADDLE_MAX);

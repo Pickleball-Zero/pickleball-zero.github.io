@@ -1,10 +1,12 @@
-// Play History (multi-phone build): a player's own record of the sessions they played, kept on this device only.
+// Play History (multi-phone build): a player's own record of the sessions they played, kept on this device (and, PP-56,
+// copied to linked devices through the encrypted device link).
 // When this phone has claimed a name in a session (player link, or the organizer's "I'm playing as..."), every finished
 // game of that player is saved to localStorage "pz-history" as it becomes final, so the record survives the organizer
 // deleting the session. Edited scores update the entry; a cleared score removes it. Notes (per game and per session) carry
 // their own time, so imports keep the newest note. A deleted session leaves a small marker so it is not re-added.
 // Export / import moves it between devices as a file. Optionally an end-to-end encrypted online copy behind a backup code
-// (migration 023) keeps it safe and syncs it both ways between the devices that use that code.
+// (migration 023) keeps it safe and syncs it both ways between the devices that use that code. PP-56: that copy is the
+// recovery copy: it also carries the lists, claims, poll answers, profile and the device-link secret (see live/sync.js).
 (function () {
   'use strict';
   const K = 'pz-history';
@@ -224,7 +226,7 @@
       '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' +
       ofgHTML(s.id, 'g', g) + (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
       '<div class="row"><a class="btn sec" id="pkedit" href="#/history/' + H.esc(s.id) + '/edit">Edit</a><button class="btn bad sm" id="pkdel" type="button">Delete game</button></div>' +
-      '<p class="small muted">Saved only on this device (and in your online backup if it is on).</p></div>';
+      '<p class="small muted">Saved on this device (and on your linked devices and in your recovery copy, if you use them).</p></div>';
     bindOfg();
     H.$('#pkdel').onclick = () => deletePickup(s.id);
   }
@@ -746,11 +748,11 @@
   const wantRestore = () => location.hash === '#/history/restore';
   function listHTML() {
     const d = load(), list = sorted(d), st = stats(list);
-    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device, and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Export a file or turn on the online backup in Settings.</p><div class="row"><a class="btn sm" id="histexp2" href="#/history/backup">Open backup settings</a><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
+    const rem = showReminder(d) ? '<div class="card histrem" id="histrem"><p><b>Back up your history?</b> ' + pendingBackup(d) + ' sessions since your last export. It lives only on this device' + (linkedNow() ? ' and your linked devices' : '') + ', and some phone browsers clear website data after about a week without a visit, unless the site is on your Home Screen. Turn on the recovery code or export a file in Settings.</p><div class="row"><a class="btn sm" id="histexp2" href="#/history/backup">Open Backup and recovery</a><button class="btn sec sm" id="histlater" type="button">Not now</button></div></div>' : '';
     const top = st.top.length ? '<p class="small muted">Most games with: ' + st.top.map(t => H.esc(t[0]) + ' (' + t[1] + ')').join(', ') + '</p>' : '';
     const rows = list.map(rowHTML).join('');
     const empty = '<p class="muted" id="histempty">No games on this device yet. Pick your name on a player link and your finished games are saved here, or add a pickup game.</p>' +
-      '<div class="row hhacts"><a class="btn sec sm" href="#/history/restore" id="histrestore">Restore from backup code</a></div>';
+      '<div class="row hhacts"><a class="btn sec sm" href="#/history/restore" id="histrestore">Restore with recovery code</a></div>';
     return '<div class="card" id="histpage"><h1>\u{1F4D2} Play History</h1>' +
       '<p class="small muted histcounts">' + st.sessions + ' session' + (st.sessions === 1 ? '' : 's') + (st.pickups ? ' \u00b7 ' + st.pickups + ' pickup game' + (st.pickups === 1 ? '' : 's') : '') + '</p>' + splitHTML(list) + top + '<div class="row"><a class="btn" href="#/history/stats" id="histstats">\u{1F4CA} Stats</a><button class="btn sec" id="histbkopen" type="button">\u2601 Backup</button></div></div>' + rem +
       '<div class="card" id="histlist"><div class="row"><button class="btn sm" id="histadd" type="button">\uFF0B Add a game</button><a class="btn sec sm" href="#/history/names" id="histnames">Manage names</a><span class="small muted">Played outside a session? Log it here.</span></div>' + (rows || empty) + '</div>';
@@ -809,12 +811,13 @@
     };
   }
 
-  // ---------- Settings tab: Export / Import and the online backup (moved here from the History tab)
+  // ---------- Settings tab: the Backup and recovery card (recovery code, plus Export / Import of a Play History file)
   function settingsHTML() {
-    return '<div class="card" id="sethist"><h2>\u{1F4D2} Play History backup</h2>' +
-      '<p class="small muted">Your Play History is saved on this device. ' + (bkOn() ? 'It is also kept in your encrypted online copy.' : 'It stays only on this device unless you turn on the online backup below.') + ' Export a file to keep a copy or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p>' +
-      '<div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div>' +
-      bkCardHTML() + '</div>';
+    return '<div class="card" id="sethist"><h2>\u{1F511} Backup and recovery</h2>' +
+      '<p class="small muted">' + (bkOn() ? 'Your recovery code keeps an encrypted copy of your Play History, profile, the sessions you joined (with the player you picked), your poll answers, your lists and your device link.' : 'Your Play History, profile, sign-ups and poll answers are saved only on this device (and your linked devices). Turn on the recovery code to get them back on a new or cleared device.') + '</p>' +
+      bkCardHTML() +
+      '<div class="bksec" id="histfilesec"><h3>Play History file</h3><p class="small muted">Export a file to keep a copy of your Play History or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p>' +
+      '<div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div></div></div>';
   }
   function bindSettings() {
     const ex = H.$('#histexp'); if (!ex) return;
@@ -828,11 +831,11 @@
   // The small dialog on the History tab: backup status, and a way to the backup settings.
   function backupDialog() {
     const d = load(), n = pendingBackup(d), modal = H.$('#modal'); if (!modal) return;
-    const online = bkOn() ? 'Online backup is on. ' + bkStatusText() : 'Online backup is off. Your history is saved only on this device.';
+    const online = bkOn() ? 'Recovery code is on. ' + bkStatusText() : 'Recovery code is off. Your history is saved only on this device' + (linkedNow() ? ' and your linked devices.' : '.');
     const file = d.lastExport ? 'Last exported to a file: ' + ago(d.lastExport) + '.' : 'You have not exported a file yet.';
     const more = n ? ' ' + n + ' session' + (n === 1 ? '' : 's') + ' added since then.' : '';
     modal.hidden = false;
-    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="hbdh"><h2 style="margin-top:0" id="hbdh">History backup</h2><p id="hbdstat">${H.esc(online)}</p><p class="small muted" id="hbdfile">${H.esc(file + more)}</p><p class="small muted">Export, Import and the online backup are in Settings.</p><div class="row"><button type="button" class="btn grow" id="hbdgo">Open backup settings</button><button type="button" class="btn sec" id="hbdclose">Close</button></div></div>`;
+    modal.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="hbdh"><h2 style="margin-top:0" id="hbdh">Backup and recovery</h2><p id="hbdstat">${H.esc(online)}</p><p class="small muted" id="hbdfile">${H.esc(file + more)}</p><p class="small muted">The recovery code and Export and Import are in Settings.</p><div class="row"><button type="button" class="btn grow" id="hbdgo">Open Backup and recovery</button><button type="button" class="btn sec" id="hbdclose">Close</button></div></div>`;
     const close = () => { modal.hidden = true; modal.innerHTML = ''; modal.onclick = null; modal.onkeydown = null; };
     modal.onclick = e => { if (e.target === modal) close(); };
     modal.onkeydown = e => { if (e.key === 'Escape') close(); };
@@ -879,7 +882,21 @@
   }
   async function seal(key, obj) { const n = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n, additionalData: HSALT }, key, tenc.encode(JSON.stringify(obj))); const o = new Uint8Array(12 + ct.byteLength); o.set(n); o.set(new Uint8Array(ct), 12); const s = b64u(o); if (s.length > MAXB) throw new Error('Your history is too big for the online copy. Export a file instead.'); return s; }
   async function unseal(key, s) { const b = unb64u(s); const j = JSON.parse(tdec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: HSALT }, key, b.slice(12)))); return j && typeof j.sessions === 'object' ? j : { sessions: {} }; }
-  const payload = d => Object.assign({ app: 'pickleball-zero-history', v: 1, sessions: d.sessions }, namesOut(d));
+  const sameX = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
+  // PP-56: the copy is also the recovery copy. Older versions read only sessions and names and ignore x.
+  const PS = () => window.PLSync && window.PLSync.recoveryBlock ? window.PLSync : null;
+  function extras(code, remoteX, link) {
+    const S = PS(); if (!S) return remoteX || null;
+    const x = S.recoveryBlock(code, link);
+    if (!x) return remoteX || null;
+    // not linked: keep what another device put in the copy (its items and its link); this device's items win
+    if (!(S.linked && S.linked()) && !link && remoteX && typeof remoteX === 'object') {
+      x.items = Object.assign({}, (remoteX.items && typeof remoteX.items === 'object') ? remoteX.items : {}, x.items);
+      if (!x.link && remoteX.link) x.link = remoteX.link;
+    }
+    return x;
+  }
+  const payload = (d, x) => Object.assign({ app: 'pickleball-zero-history', v: 1, sessions: d.sessions }, namesOut(d), x ? { x } : {});
   const errText = e => (e && e.status === 429) ? (e.message || 'Too many tries. Wait 10 minutes.') : (e && e.message && !/fetch|network|JSON/i.test(e.message) ? e.message : 'Could not reach the online copy. It will try again.');
   let bkBusy = false, bkAgain = false, bkTimer = null;
   function bkSchedule(ms) { if (!bkOn() || !canBk()) return; clearTimeout(bkTimer); bkTimer = setTimeout(() => { bkSync(); }, ms == null ? 3000 : ms); }
@@ -897,8 +914,9 @@
         const d = load(); const r = mergeAll(d, remote); if (r.added || r.merged) { H.LS.set(K, d); changed = true; }
         const m = { sessions: JSON.parse(JSON.stringify(remote.sessions || {})), names: JSON.parse(JSON.stringify(remote.names || {})) }; const r2 = mergeAll(m, d);
         let v = g.version;
-        if (r2.added || r2.merged) {
-          const p = await H.rpc('pl_hist_put', { p_id: id, p_version: g.version, p_blob: await seal(key, payload(d)) });
+        const x = extras(c0.c, remote.x);
+        if (r2.added || r2.merged || !sameX(x, remote.x)) {
+          const p = await H.rpc('pl_hist_put', { p_id: id, p_version: g.version, p_blob: await seal(key, payload(d, x)) });
           if (p && p.conflict) continue;
           v = p.version;
         }
@@ -916,35 +934,38 @@
   const ago = t => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
   function bkStatusText() {
     const c = cfg(); if (!c) return '';
-    if (c.gone) return 'The online copy is no longer there (it was deleted, or not used for a year). Your history on this device is fine.';
+    if (c.gone) return 'The online copy is no longer there (it was deleted, or not used for a year). Everything on this device is fine.';
     if (c.err) return c.err;
     return c.at ? 'On \u00b7 synced ' + ago(c.at) : 'On \u00b7 syncing\u2026';
   }
   function bkStatus() { const el = H.$ && H.$('#hbstat'); if (el) el.textContent = bkStatusText(); }
+  const linkedNow = () => !!(window.PLSync && window.PLSync.linked && window.PLSync.linked());
   function bkCardHTML() {
     if (!canBk()) return '';
-    const c = cfg();
-    const restore = '<details class="small" id="hbrestore"' + (c ? '' : '') + '><summary>' + (c ? 'Use a different backup code' : 'Have a backup code? Restore it here') + '</summary>' +
-      '<p class="small muted">Enter the code from your other device. Its history is merged with what is on this device (nothing is duplicated; the newest notes are kept), and the two stay in sync.</p>' +
-      '<div class="row"><input id="hbcode" class="grow" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="Backup code" maxlength="40"><button class="btn sec sm" id="hbgo" type="button">Restore</button></div>' +
+    const c = cfg(), lk = linkedNow();
+    const restore = '<details class="small" id="hbrestore"><summary>' + (c ? 'Use a different recovery code' : 'Have a recovery code? Restore here') + '</summary>' +
+      '<p class="small muted">Enter your recovery code (a backup code you saved before works the same). Your Play History, profile, the sessions you joined, your poll answers and your lists are added to this device (nothing is duplicated), and it is linked to your other devices again.</p>' +
+      '<div class="row"><input id="hbcode" class="grow" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-label="Recovery code" maxlength="40"><button class="btn sec sm" id="hbgo" type="button">Restore</button></div>' +
       '<p class="small err" id="hberr" role="alert" hidden></p></details>';
-    if (!c) return '<div class="bksec" id="histbk"><h3>\u2601 Online backup</h3><p class="small muted">Keep an encrypted copy online so your history survives a cleared browser and follows you to your other devices. You get a backup code; only a device with the code can read the copy, not even the site owner.</p>' +
-      '<div class="row"><button class="btn sm" id="hbon" type="button">Turn on online backup</button></div>' + restore + '</div>';
-    const fresh = c.fresh ? '<div class="warnbox" id="hbfresh"><p><b>Your backup code</b></p><p class="hbcode" id="hbfreshcode">' + H.esc(showCode(c.c)) + '</p><p class="small">Save this code somewhere safe (a password manager or a note). You need it to restore on another device. Without it, nobody can open the copy.</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button><button class="btn sm" id="hbsaved" type="button">I saved it</button></div></div>' : '';
-    const btns = c.gone ? '<div class="row"><button class="btn sm" id="hbnew" type="button">Start a new online copy</button><button class="btn sec sm" id="hbsync" type="button">Try again</button><button class="btn sec sm" id="hboff" type="button">Turn off</button></div>'
-      : '<div class="row"><button class="btn sec sm" id="hbsync" type="button">Sync now</button><button class="btn sec sm" id="hboff" type="button">Turn off on this device</button><button class="btn bad sm" id="hbdel" type="button">Delete online copy</button></div>' +
-        (c.fresh ? '' : '<details class="small" id="hbshow"><summary>Show my backup code</summary><p class="hbcode" id="hbcodeshow">' + H.esc(showCode(c.c)) + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button></div>' + (H.qrImg ? H.qrImg(showCode(c.c), 150) : '') + '</details>');
-    return '<div class="bksec" id="histbk"><h3>\u2601 Online backup</h3>' + fresh + '<p class="small' + (c.err || c.gone ? ' warn' : ' muted') + '" id="hbstat" role="status">' + H.esc(bkStatusText()) + '</p>' + btns +
-      '<p class="small muted">Changes sync both ways with every device that uses this code. Copies not opened for a year are removed.</p>' + restore + '</div>';
+    if (!c) return '<div class="bksec" id="histbk"><h3>\u2601 Recovery code</h3><p class="small muted">Keeps an encrypted copy online and gives you one code to save. Only a device with the code can read the copy, not even the site owner.' + (lk ? ' Your linked devices share the same code.' : '') + '</p>' +
+      '<div class="row"><button class="btn" id="hbon" type="button">Turn on recovery code</button></div>' + restore + '</div>';
+    const fresh = c.fresh ? '<div class="warnbox" id="hbfresh"><p><b>' + (c.changed ? 'Your recovery code changed' : 'Your recovery code') + '</b></p><p class="hbcode" id="hbfreshcode">' + H.esc(showCode(c.c)) + '</p><p class="small">' + (c.changed ? 'A device was unlinked, so the old code no longer works. Save this new code somewhere safe (a password manager or a note).' : 'Save this code somewhere safe (a password manager or a note). It brings everything back on a new or cleared device. Without it, nobody can open the copy.') + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button><button class="btn sm" id="hbsaved" type="button">I saved it</button></div></div>' : '';
+    const btns = c.gone ? '<div class="row"><button class="btn sm" id="hbnew" type="button">Start a new copy</button><button class="btn sec sm" id="hbsync" type="button">Try again</button><button class="btn sec sm" id="hboff" type="button">Turn off</button></div>'
+      : '<div class="row"><button class="btn sec sm" id="hbsync" type="button">Sync now</button>' + (lk ? '' : '<button class="btn sec sm" id="hboff" type="button">Turn off on this device</button>') + '<button class="btn bad sm" id="hbdel" type="button">Delete online copy</button></div>' +
+        (c.fresh ? '' : '<details class="small" id="hbshow"><summary>Show my recovery code</summary><p class="hbcode" id="hbcodeshow">' + H.esc(showCode(c.c)) + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button></div>' + (H.qrImg ? H.qrImg(showCode(c.c), 150) : '') + '</details>');
+    return '<div class="bksec" id="histbk"><h3>\u2601 Recovery code</h3>' + fresh + '<p class="small' + (c.err || c.gone ? ' warn' : ' muted') + '" id="hbstat" role="status">' + H.esc(bkStatusText()) + '</p>' + btns +
+      '<p class="small muted">' + (lk ? 'Your linked devices use this same code and keep the copy up to date. ' : 'Changes sync both ways with every device that uses this code. ') + 'Copies not opened for a year are removed.</p>' + restore + '</div>';
   }
-  async function copyCode() { const c = cfg(); if (!c) return; try { await navigator.clipboard.writeText(showCode(c.c)); H.toast('Backup code copied.'); } catch (e) { H.toast('Select the code and copy it.'); } }
+  async function copyCode() { const c = cfg(); if (!c) return; try { await navigator.clipboard.writeText(showCode(c.c)); H.toast('Recovery code copied.'); } catch (e) { H.toast('Select the code and copy it.'); } }
   async function bkTurnOn(btn) {
     if (btn) btn.disabled = true;
     try {
-      const code = newCode(), { id, key } = await derive(code), d = load();
-      await H.rpc('pl_hist_create', { p_id: id, p_blob: await seal(key, payload(d)) });
+      const code = newCode(), { id, key } = await derive(code), d = load(), S = PS();
+      if (S) S.setRecoveryCode(code);
+      await H.rpc('pl_hist_create', { p_id: id, p_blob: await seal(key, payload(d, extras(code, null))) });
       setCfg({ c: code, v: 1, at: Date.now(), fresh: true });
-      H.toast('Online backup is on.');
+      if (S) S.setRecoveryCode(code);
+      H.toast('Recovery code is on. Save your code.');
     } catch (e) { H.toast(errText(e), 5000); }
     render();
   }
@@ -952,22 +973,34 @@
     const inp = H.$('#hbcode'), err = H.$('#hberr'), btn = H.$('#hbgo');
     const fail = t => { err.hidden = false; err.textContent = t; };
     const code = normCode(inp.value);
-    if (!CODE_RE.test(code)) return fail('A backup code has 24 letters and numbers, like XXXX-XXXX-XXXX-XXXX-XXXX-XXXX.');
+    if (!CODE_RE.test(code)) return fail('A recovery code has 24 letters and numbers, like XXXX-XXXX-XXXX-XXXX-XXXX-XXXX.');
     const cur = cfg();
     if (cur && cur.c === code && !cur.gone) return fail('This device already uses that code.');
-    if (cur && !cur.gone && !confirm('This device already backs up with another code. Switch to the code you entered? Your history here is merged into that copy; the old copy stays online as it is.')) return;
+    const lk = !!(PS() && PS().linked && PS().linked());
+    if (cur && !cur.gone && !confirm('This device already uses another recovery code. Switch to the code you entered? What is on this device is added to that copy; the old copy stays online as it is.' + (lk ? ' Your linked devices switch to it too.' : ''))) return;
     btn.disabled = true; err.hidden = true;
     try {
       const { id, key } = await derive(code);
       let g;
       try { g = await H.rpc('pl_hist_get', { p_id: id }); }
-      catch (e) { btn.disabled = false; return fail(e && e.status === 404 ? 'No online copy matches that backup code. Check it and try again.' : errText(e)); }
+      catch (e) { btn.disabled = false; return fail(e && e.status === 404 ? 'No online copy matches that recovery code. Check it and try again.' : errText(e)); }
       let remote; try { remote = await unseal(key, g.blob); } catch (e) { btn.disabled = false; return fail('That code does not open this copy.'); }
       const d = load(); const r = mergeAll(d, remote); H.LS.set(K, d);
       inp.value = '';
+      // PP-56: the rest of the recovery copy (lists, sign-ups, poll answers, profile) and the device link
+      const S = PS(); let how = 'none';
+      if (S && remote.x) { try { how = await S.restoreFrom(remote.x, code); } catch (e) { how = 'err'; } }
       setCfg({ c: code, v: g.version, at: 0 });
-      H.toast(r.added || r.merged ? 'Restored: ' + r.added + ' new, ' + r.merged + ' updated.' : 'Connected. Nothing new to add.', 4000);
-      render(); await bkSync();
+      if (S) S.setRecoveryCode(code);
+      const hist = r.added || r.merged ? 'Play History: ' + r.added + ' new, ' + r.merged + ' updated.' : 'No new Play History.';
+      const msg = how === 'linked' ? 'Restored. This device is linked to your other devices again. ' + hist
+        : how === 'same' ? 'Restored. ' + hist
+        : how === 'other' ? 'Restored. This device already syncs with other devices, so it kept that link. ' + hist
+        : how === 'gone' || how === 'moved' || how === 'err' ? 'Restored. The device link in this copy no longer works; use Link another device on a device that still syncs. ' + hist
+        : (remote.x ? 'Restored. ' : '') + (r.added || r.merged ? 'Restored: ' + r.added + ' new, ' + r.merged + ' updated.' : 'Connected. Nothing new to add.');
+      H.toast(msg, 6000);
+      if (H.refreshHome) H.refreshHome(); else render();
+      await bkSync();
     } catch (e) { btn.disabled = false; fail(errText(e)); }
   }
   async function bkDelete() {
@@ -975,23 +1008,50 @@
     const c = cfg(); if (!c) return;
     try { const { id } = await derive(c.c); await H.rpc('pl_hist_delete', { p_id: id }); }
     catch (e) { if (!(e && e.status === 404)) { H.toast(errText(e), 5000); return; } }
-    H.LS.set(HK, null); H.toast('Online copy deleted.'); render();
+    H.LS.set(HK, null); if (PS()) PS().setRecoveryCode(null); H.toast('Online copy deleted. The recovery code no longer works.'); render();
   }
   function bindBk() {
     const on = H.$('#hbon'); if (on) on.onclick = () => bkTurnOn(on);
     const nw = H.$('#hbnew'); if (nw) nw.onclick = () => { H.LS.set(HK, null); bkTurnOn(nw); };
+    const sc = H.$('#hbsaved2'); if (sc) sc.onclick = () => { const c = cfg(); if (c) { delete c.fresh; delete c.changed; setCfg(c); } render(); };
     const go = H.$('#hbgo'); if (go) go.onclick = bkRestore;
     const ci = H.$('#hbcode'); if (ci) ci.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); bkRestore(); } };
     const sy = H.$('#hbsync'); if (sy) sy.onclick = () => { const c = cfg(); if (c && c.gone) setCfg(Object.assign(c, { gone: false })); sy.disabled = true; bkSync(); };
-    const off = H.$('#hboff'); if (off) off.onclick = () => { if (!confirm('Stop syncing on this device? The online copy and your history here both stay. You can enter the code again later.')) return; H.LS.set(HK, null); render(); };
+    const off = H.$('#hboff'); if (off) off.onclick = () => { if (!confirm('Stop using the recovery code on this device? The online copy and everything on this device both stay. You can enter the code again later.')) return; H.LS.set(HK, null); if (PS()) PS().setRecoveryCode(null); render(); };
     const del = H.$('#hbdel'); if (del) del.onclick = bkDelete;
     const cp = H.$('#hbcopy'); if (cp) cp.onclick = copyCode;
-    const sv = H.$('#hbsaved'); if (sv) sv.onclick = () => { const c = cfg(); if (c) { delete c.fresh; setCfg(c); } render(); };
+    const sv = H.$('#hbsaved'); if (sv) sv.onclick = () => { const c = cfg(); if (c) { delete c.fresh; delete c.changed; setCfg(c); } render(); };
+  }
+  // ---------- PP-56: the recovery code shared by linked devices (PLSync keeps it in the encrypted group as r:code)
+  function noteChange() { bkSchedule(); }
+  // Another linked device turned the code on, changed it or deleted the copy.
+  function followCode(want) {
+    const c = cfg();
+    if (!want) { if (c) H.LS.set(HK, null); }
+    else if (!c || c.c !== want) setCfg(Object.assign({ c: want, v: 0, at: 0 }, c && !c.gone ? { fresh: true, changed: true } : {}));
+    else return;
+    if (want) bkSchedule(800);
+    setTimeout(() => { try { if (isRoute() || inTab()) render(); else refreshSettings(); } catch (e) { } }, 0);
+  }
+  // This device stopped syncing (or was unlinked): the shared code belongs to the group, so it is turned off here.
+  function dropShared(code) { const c = cfg(); if (c && c.c === code) { H.LS.set(HK, null); setTimeout(() => { try { refreshSettings(); } catch (e) { } }, 0); return true; } return false; }
+  // Unlinking another device: a new code and a new copy (holding the new sync secret s2), then the old copy is deleted.
+  // Throws (and the unlink stops) if the old copy cannot be deleted, so the unlinked device never sees the new secret.
+  async function rotateCode(s2) {
+    const c = cfg(); if (!c || c.gone || !canBk()) return null;
+    const code = newCode(), { id, key } = await derive(code), d = load();
+    await H.rpc('pl_hist_create', { p_id: id, p_blob: await seal(key, payload(d, extras(code, null, s2))) });
+    try { const o = await derive(c.c); await H.rpc('pl_hist_delete', { p_id: o.id }); }
+    catch (e) {
+      if (!(e && e.status === 404)) { try { await H.rpc('pl_hist_delete', { p_id: id }); } catch (e2) { } throw new Error('Could not change your recovery code right now, so the device was not unlinked. Try again.'); }
+    }
+    setCfg({ c: code, v: 1, at: Date.now(), fresh: true, changed: true });
+    return code;
   }
   function init(h) {
     H = h;
     if (bkOn()) bkSchedule(1500);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkSchedule(800); });
   }
-  window.PLHistory = { init, record, render, isRoute, homeHTML, bindHome, settingsHTML, bindSettings, load, save, mergeAll, stats, bkSync, normCode, analytics };
+  window.PLHistory = { noteChange, followCode, dropShared, rotateCode, bkSchedule, bkOn, init, record, render, isRoute, homeHTML, bindHome, settingsHTML, bindSettings, load, save, mergeAll, stats, bkSync, normCode, analytics };
 })();

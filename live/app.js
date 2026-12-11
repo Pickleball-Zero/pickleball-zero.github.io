@@ -2041,7 +2041,7 @@ async function refreshMineList() {
   if (detStale) { detStale = false; refreshDetails(); }
 }
 // The home list (PP-57: the Play tab). Needs your reply (polls this device has not answered), Current (in progress, highlighted),
-// Open Polls (polls you answered or organize, kept open long term), Upcoming (sessions with a future date), Leagues, Past (ended sessions,
+// Upcoming (sessions with a future date), Leagues, Open Polls (polls you answered or organize, kept open long term; PP-60: below Leagues, above Past), Past (ended sessions,
 // polls and leagues that are gone; folded by default). Quick filter pills (PP-59) show when more than one type is present. Empty groups are hidden; with nothing at all the Play tab shows a short note and a way to Create.
 // Sessions created from a poll this device answered appear here too, with a one-tap Join (see live/poll.js).
 const homeStates = {};
@@ -2070,7 +2070,7 @@ function homeListHTML() {
   playSel = sel;
   const on = x => !sel || x.t === sel;
   const cur = items.filter(x => x.b === 'current' && on(x)).sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
-  // Open Polls: polls this device answered or organizes, in their own group above Upcoming (they stay open long term, so they are not dated events).
+  // Open Polls: polls this device answered or organizes, in their own group below Leagues and above Past (PP-60; they stay open long term, so they are not dated events).
   const openPolls = polls.filter(p => !p.needs && !p.past).map(wrap('p')).filter(on).sort(byAt);
   // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time.
   const up = items.filter(x => x.b === 'upcoming' && on(x)).sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0));
@@ -2083,7 +2083,7 @@ function homeListHTML() {
   // Past stays folded until tapped; with a filter on and nothing else to show it opens by itself so the list is not empty.
   const pastOpen = playPast != null ? playPast : (!!sel && !(reply.length || cur.length || openPolls.length || up.length || leagues.length));
   const past = prev.length ? `<section class="homesec homeprev card" id="home-previous"><h2><button type="button" class="homeprevbtn" id="home-previous-btn" aria-expanded="${pastOpen}" aria-controls="home-previous-list"><span>Past (${prev.length})</span><span class="chev" aria-hidden="true"></span></button></h2><div id="home-previous-list"${pastOpen ? '' : ' hidden'}>${prev.map(x => x.html()).join('')}</div></section>` : '';
-  return `<div id="minelist">${pills}${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-polls', 'homepolls card', 'Open Polls', openPolls)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${past}
+  return `<div id="minelist">${pills}${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${sec('home-polls', 'homepolls card', 'Open Polls', openPolls)}${past}
   <p class="small muted homenote">Your sessions, polls and leagues on this device. This list lives on this phone or computer. Removing an entry here does not delete it for anyone else.</p></div>`;
 }
 function playEmptyHTML() {

@@ -2,7 +2,9 @@
 (() => {
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { const w = window.PLSync && (k === 'pz-mine' || k === 'pz-leagues' || k === 'pz-polls'); let o = null; if (w) { try { o = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { } } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (w) { try { window.PLSync.noteSet(k, o, v); } catch (e) { } } } };
+const LS = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: (k, v) => { const w = window.PLSync && (k === 'pz-mine' || k === 'pz-leagues' || k === 'pz-polls'); let o = null; if (w) { try { o = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { } } try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } if (w) { try { window.PLSync.noteSet(k, o, v); } catch (e) { } } else if (/^pz-(profile|last-name|history$|ptok-|me-|pcode-|presp-)/.test(k)) noteMine(k); } };
+// PP-56: the player's own inputs follow linked devices and the recovery copy; deletes go through lsDel.
+function noteMine(k) { try { if (window.PLSync) window.PLSync.noteSet(k, null, null); } catch (e) { } try { if (k !== 'pz-history' && window.PLHistory && window.PLHistory.noteChange) window.PLHistory.noteChange(); } catch (e) { } }
 const app = $('#app');
 const LOCAL = !!window.PL_LOCAL;
 const REMOTE = !!window.PL_REMOTE;
@@ -60,7 +62,7 @@ function parseRoute() {
   const pcode = REMOTE && view === 'player' ? (m[3] || null) : null;
   return { view, id, pcode, key: view === 'admin' || view === 'print' ? (q.get('key') || LS.get('pz-key-' + id, null)) : null };
 }
-const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { } };
+const lsDel = k => { try { localStorage.removeItem(k); } catch (e) { } noteMine(k); };
 
 // ---------- PLAYER ACCESS (live mode only). A player link carries the session's secret player code (#/s/<id>/p/<code>).
 // Without a valid code the page opens as the spectator view. With it, each phone claims one name and gets a claim token
@@ -2075,7 +2077,7 @@ function profileCardHTML() {
   const p = profile();
   if (!setEdit) {
     return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
-    <p class="small muted">Saved on this device only. It fills in your name and skill level when you join a session or answer a poll.</p>
+    <p class="small muted">Saved on this device, and copied to your linked devices and your recovery copy if you use them. It fills in your name and skill level when you join a session or answer a poll.</p>
     <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div></dl>
     <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div></div>`;
   }
@@ -2120,25 +2122,27 @@ function aboutHTML() {
 function dataInfoHTML() {
   return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
   <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
-  <h3>On this phone only</h3>
-  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your profile (name, gender, skill level), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <h3>On this phone</h3>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
   <h3>On your linked devices</h3>
-  <p>If you link devices (Your devices, above), the sessions, leagues and polls you organize, with their organizer links, are copied between them. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. Sessions you joined as a player or follow as a spectator are not copied; each device keeps its own. Your profile, Play History and theme are not copied either.</p>
+  <p>If you link devices (Your devices, above), they share what you organize (with the organizer links), the sessions you joined or follow (with the player you picked, so the other device shows who you are and can act as that player), your poll answers, your profile and your Play History. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. If two devices picked different players in the same session, or answered a poll as different people, each device keeps its own. Play History is combined, so no game is lost. Your theme choice stays on each device.</p>
+  <h3>Your recovery code</h3>
+  <p>Turning on the recovery code (Backup and recovery, above) keeps one more encrypted copy online: your Play History, profile, sign-ups, poll answers, lists and your device link. You get one code to save. On a new or cleared device, enter it in Settings and everything comes back, including the link to your other devices. Nobody can read the copy without the code, not even the site owner. If the code is lost and every device is cleared, the copy cannot be opened. A backup code you saved before is your recovery code now and works the same. When you unlink a device, the code changes and the old one stops working, so save the new one.</p>
   <h3>On the server</h3>
   <ul class="datalist"><li>Sessions: the name, date, location, players, games, scores and who is going. Anyone who has a session link can see it. That is how everyone's phones show the same session.</li>
   <li>Poll answers: the name and free hours each person gave. The organizer sees them.</li>
-  <li>The encrypted copies above: the linked-devices copy and the online Play History backup, if you turn them on. Only a device that has your link or backup code can read them. Online history copies that nobody opens for a year are removed.</li></ul>
+  <li>The encrypted copies above: the linked-devices copy and the recovery copy, if you turn them on. Only a device that has your link or your recovery code can read them. Recovery copies that nobody opens for a year are removed.</li></ul>
   <h3>If you do not visit for a while</h3>
-  <p>Browsers can clear a website's saved data on their own. On iPhone, Safari clears it after about a week without a visit, unless the site was added to the Home Screen. Other browsers, such as Chrome on Android, normally keep it, but can clear it when the phone is running low on space. Adding the site to your Home Screen makes clearing less likely. Either way, an Export file or the online backup keeps your Play History safe.</p>
+  <p>Browsers can clear a website's saved data on their own. On iPhone, Safari clears it after about a week without a visit, unless the site was added to the Home Screen. Other browsers, such as Chrome on Android, normally keep it, but can clear it when the phone is running low on space. Adding the site to your Home Screen makes clearing less likely. Either way, your recovery code brings everything back.</p>
   <h3>If you clear your cache or website data</h3>
   <ul class="datalist"><li>Clearing only the cache (temporary files) normally keeps your lists and history. It removes the saved copy of the app that lets it open with no signal, and that copy is downloaded again the next time you are online.</li>
-  <li>Clearing website data (on iPhone, Clear History and Website Data; on Android, Cookies and site data) removes everything saved on this phone for this site: your session list and organizer links, the player you picked, your profile, your Play History, your backup code and your device link.</li>
-  <li>What stays: sessions and polls on the server, which anyone with their link can still open, and organizer links on any linked device. Your Play History can be restored from an Export file or with your backup code (Play History backup, above).</li></ul>
-  <p class="small muted">Before you clear anything: export your history, turn on the online backup, and link your other devices.</p>
+  <li>Clearing website data (on iPhone, Clear History and Website Data; on Android, Cookies and site data) removes everything saved on this phone for this site: your lists and organizer links, the players you picked, your poll answers, your profile, your Play History, your recovery code and your device link.</li>
+  <li>What stays: sessions and polls on the server, which anyone with their link can still open, and everything on your linked devices. To get it all back on this phone, enter your recovery code in Settings, or use Link another device from a device that still has it. A Play History Export file can also be imported.</li></ul>
+  <p class="small muted">Before you clear anything: turn on the recovery code and save the code, or link your other devices.</p>
   <h3>Add this site to your Home Screen</h3>
   <details class="datasteps" id="hs-iphone"><summary>iPhone</summary><ol><li>Open this page in Safari.</li><li>Tap the Share button (a square with an arrow pointing up).</li><li>Scroll down and tap Add to Home Screen, then tap Add.</li><li>Open the app from the new icon.</li></ol></details>
   <details class="datasteps" id="hs-android"><summary>Android</summary><ol><li>Open this page in Chrome.</li><li>Tap the menu button (three dots).</li><li>Tap Add to Home screen (or Install app), then confirm.</li><li>Open the app from the new icon.</li></ol></details>
-  <p class="small muted">An app opened from the Home Screen keeps its own storage, separate from the browser, so it starts empty. Bring your Play History over with an Export file or your backup code, your organizer lists with Link another device, and open your player links again to rejoin sessions.</p>
+  <p class="small muted">An app opened from the Home Screen keeps its own storage, separate from the browser, so it starts empty. Enter your recovery code there, or use Paste a device link (Your devices) with a link from your browser, and everything comes over.</p>
   </details></div>`;
 }
 function settingsHTML() { return profileCardHTML() + (syncOn() ? window.PLSync.homeHTML() : '<div class="card"><p class="muted">Device linking is not available right now.</p></div>') + (window.PLHistory && window.PLHistory.settingsHTML ? window.PLHistory.settingsHTML() : '') + dataInfoHTML() + appearanceHTML() + aboutHTML(); }
@@ -2212,7 +2216,7 @@ function renderHome() {
   <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV">${REMOTE ? '<button class="btn sec sm" id="joinsess" type="button" aria-expanded="false" aria-controls="joinbox">🔗 Join session</button>' : ''}</div>
   ${REMOTE ? `<div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>` : ''}
   <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices, an encrypted copy of what you organize that only your linked devices can read), and you can remove them anytime.</p></div>
+  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices or turn on a recovery code, an encrypted copy that only your devices and your code can read), and you can remove them anytime.</p></div>
   ${homeListHTML()}${REMOTE ? '</div>' : ''}${REMOTE ? homeTabsRest() : ''}`;
   bindMineList();
   if (syncOn()) window.PLSync.bindHome();
@@ -2309,6 +2313,6 @@ if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn,
   goHome: () => { S = null; stopLive(); boot(); },
   onLinkPage: () => { route = { view: 'link' }; $('#sessname').textContent = ''; },
   onChange: force => { if (!route || route.view !== 'home') return; const a = document.activeElement; if (!force && a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) { setTimeout(() => window.PLSync.schedule(2000), 0); return; } renderHome(); } });
-if (REMOTE && window.PLHistory) window.PLHistory.init({ app, $, esc, LS, toast, qrImg, rpc: (fn, a) => window.PLRemote.rpc(fn, a) });
+if (REMOTE && window.PLHistory) window.PLHistory.init({ app, $, esc, LS, toast, qrImg, rpc: (fn, a) => window.PLRemote.rpc(fn, a), refreshHome: () => { if (route && route.view === 'home') renderHome(); else if (window.PLHistory.render) window.PLHistory.render(); } });
 boot();
 })();

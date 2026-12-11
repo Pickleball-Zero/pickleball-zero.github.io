@@ -46,22 +46,25 @@ function homeRow(x, state) {
   const rm = `<button type="button" class="btn sec sm minerm" data-lforget="${h.esc(x.id)}" aria-label="Remove ${h.esc(x.name)} from this device">×</button>`;
   const links = state === 'gone' ? `<button type="button" class="btn sm sec" data-lforget="${h.esc(x.id)}">Remove</button>`
     : (org ? `<a class="btn sm" href="${ll(x.id, x.key)}">Organize</a><a class="btn sec sm" href="${ll(x.id)}">Spectator view</a>${rm}` : `<a class="btn sm" href="${ll(x.id)}">Spectator view</a>${rm}`);
-  return `<div class="row minerow lgrow" data-lid="${h.esc(x.id)}"><span class="grow"><a class="mineopen" href="${org ? ll(x.id, x.key) : ll(x.id)}"><b>${h.esc(x.name)}</b></a> <span class="pill role-${org ? 'organizer' : 'spectator'}">${org ? 'Organizer' : 'Spectator'}</span> <span class="pill">League</span><br>${sub}</span><span class="mineacts">${links}</span></div>`;
+  return `<div class="row minerow lgrow" data-lid="${h.esc(x.id)}"><span class="grow"><a class="mineopen" href="${org ? ll(x.id, x.key) : ll(x.id)}"><b>${h.esc(x.name)}</b></a> <span class="pill ptype">League</span> <span class="pill role-${org ? 'organizer' : 'spectator'}">${org ? 'Organizer' : 'Spectator'}</span><br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
-function homeHTML() {
-  const mine = h.LS.get('pz-leagues', []);
-  return `<div class="card" id="leaguecard"><h2 style="margin-top:0">Leagues</h2><p class="small muted">Link weekly sessions into one league with overall standings: league points each week, plus best-weeks tables.</p>
-  <div class="row"><input id="newleague" placeholder="League name (e.g. Winter League)" class="grow" aria-label="League name" maxlength="60"><button class="btn" id="createleague">Create league</button></div>
-  ${mine.length ? `<div id="leaguelist"><h3>Your leagues on this device</h3>${mine.map(x => homeRow(x, x.gone ? 'gone' : null)).join('')}</div>` : ''}</div>`;
+// PP-57: the league list is on the Play tab (app.js groups it, hidden when empty); creating a league is on the Create tab.
+function createHTML() {
+  return `<div class="createform" id="leaguecard"><p class="small muted">Link weekly sessions into one league with overall standings: league points each week, plus best-weeks tables.</p>
+  <div class="row"><input id="newleague" placeholder="League name (e.g. Winter League)" class="grow" aria-label="League name" maxlength="60"><button class="btn" id="createleague">Create league</button></div></div>`;
 }
-function bindHome(helpers) {
-  h = helpers;
+function playItems() { return h.LS.get('pz-leagues', []).map(x => ({ id: x.id, at: x.at || 0, past: !!x.gone, html: homeRow(x, x.gone ? 'gone' : null) })); }
+function bindCreate() {
   const b = h.$('#createleague'); if (b) b.onclick = async () => {
     const name = h.cleanName(h.$('#newleague').value, 60) || 'League';
     b.disabled = true;
     try { const j = await rpc('pl_create_league', { p_name: name }); remember(j.id, j.key, name, 'organizer'); ss.set('pz-ltab-' + j.id, 'manage'); location.hash = ll(j.id, j.key).slice(1); }
     catch (e) { h.toast((e && e.message) || 'Could not create the league.', 5000); b.disabled = false; }
   };
+}
+function bindHome(helpers) {
+  h = helpers;
+  bindCreate();
   bindForget();
   refreshHome();
 }
@@ -71,6 +74,7 @@ function bindForget() {
     const id = b.getAttribute('data-lforget'); const x = h.LS.get('pz-leagues', []).find(y => y.id === id) || { name: 'this league' };
     if (!confirm('Remove “' + x.name + '” from this device’s list? This only hides it here. The league is not deleted.')) return;
     forget(id); const el = h.app.querySelector('.lgrow[data-lid="' + id + '"]'); if (el) el.remove();
+    if (h.rerenderHomeList) h.rerenderHomeList();
   });
 }
 async function refreshHome() {
@@ -86,7 +90,9 @@ async function refreshHome() {
     if (r.status === 'ok' && r.name) { it.name = r.name; if (el) el.outerHTML = homeRow(it); }
   }
   const fresh = h.LS.get('pz-leagues', []);
+  const wasGone = new Set(fresh.filter(x => x.gone).map(x => x.id));
   h.LS.set('pz-leagues', fresh.map(x => { const u = l.find(y => y.id === x.id); return u ? Object.assign({}, x, { name: u.name, gone: !!u.gone }) : x; }));
+  if (h.rerenderHomeList && l.some(x => x.gone && !wasGone.has(x.id))) h.rerenderHomeList(); // a league that is gone moves to Past
   bindForget();
 }
 
@@ -288,5 +294,6 @@ function bind() {
     catch (e) { h.toast((e && e.message) || 'Could not delete.', 4500); }
   };
 }
-window.PLLeagueUI = { match: () => (h ? match() : null), matchWith: helpers => { h = helpers; return match(); }, boot, stop, homeHTML: helpers => { h = helpers; return homeHTML(); }, bindHome };
+window.PLLeagueUI = { match: () => (h ? match() : null), matchWith: helpers => { h = helpers; return match(); }, boot, stop, createHTML: helpers => { h = helpers; return createHTML(); }, bindHome,
+  playItems: helpers => { h = helpers; return playItems(); }, bindList: helpers => { h = helpers; bindForget(); } };
 })();

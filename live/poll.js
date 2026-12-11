@@ -96,12 +96,15 @@ function nextDateFor(day, startHour) {
 // ---------- home list
 function homeRow(x, state) {
   const org = x.role === 'organizer' && x.key;
+  // PP-57: answered = this device holds an answer token for the poll; a responder without one is asked to answer (Play tab, Needs your reply).
+  const ans = !!((resp(x.id) || {}).token), needs = !org && !ans && state !== 'gone';
   const cnt = typeof x.responses === 'number' ? ` · <span class="presp">${x.responses} ${x.responses === 1 ? 'response' : 'responses'}</span>` : '';
-  const sub = state === 'gone' ? `<span class="small minerow-gone">No longer available</span>` : `<span class="small muted">${org ? 'You organize this poll' : 'You answered this poll'}${cnt}</span>`;
+  const sub = state === 'gone' ? `<span class="small minerow-gone">No longer available</span>` : `<span class="small muted">${org ? 'You organize this poll' : ans ? 'You answered this poll' : 'Mark the hours you are usually free'}${cnt}</span>`;
   const rm = `<button type="button" class="btn sec sm minerm" data-pforget="${h.esc(x.id)}" aria-label="Remove ${h.esc(titleOf(x.name))} from this device">×</button>`;
   const links = state === 'gone' ? `<button type="button" class="btn sm sec" data-pforget="${h.esc(x.id)}">Remove</button>`
-    : (org ? `<a class="btn sm" href="${pl(x.id, x.key)}">Open poll</a><a class="btn sec sm" href="${pl(x.id)}">My hours</a>${rm}` : `<a class="btn sm" href="${pl(x.id)}">My hours</a>${rm}`);
-  return `<div class="row minerow pollrow" data-pid="${h.esc(x.id)}" data-prole="${org ? 'organizer' : 'responder'}"><span class="grow"><a class="mineopen" href="${org ? pl(x.id, x.key) : pl(x.id)}"><b class="ptitle${isUntitled(x.name) ? ' untitled' : ''}">${h.esc(titleOf(x.name))}</b></a> <span class="pill role-${org ? 'organizer' : 'player'}">${org ? 'Organizer' : 'Responder'}</span> <span class="pill">Poll</span><br>${sub}</span><span class="mineacts">${links}</span></div>`;
+    : (org ? `<a class="btn sm" href="${pl(x.id, x.key)}">Open poll</a><a class="btn sec sm" href="${pl(x.id)}">My hours</a>${rm}` : needs ? `<a class="btn sm" href="${pl(x.id)}">Answer</a>${rm}` : `<a class="btn sm" href="${pl(x.id)}">My hours</a>${rm}`);
+  const ab = state === 'gone' ? '' : ans ? ' <span class="pill pans" data-pans="yes"><span aria-hidden="true">✓</span> Answered</span>' : org ? '' : ' <span class="pill pans pans-no" data-pans="no">Not answered</span>';
+  return `<div class="row minerow pollrow" data-pid="${h.esc(x.id)}" data-prole="${org ? 'organizer' : 'responder'}" data-pneeds="${needs}"><span class="grow"><a class="mineopen" href="${org ? pl(x.id, x.key) : pl(x.id)}"><b class="ptitle${isUntitled(x.name) ? ' untitled' : ''}">${h.esc(titleOf(x.name))}</b></a> <span class="pill ptype">Poll</span> <span class="pill role-${org ? 'organizer' : 'player'}">${org ? 'Organizer' : 'Responder'}</span>${ab}<br>${sub}</span><span class="mineacts">${links}</span></div>`;
 }
 // Session details on the cards poll responders and the organizer see (PP-55): location, how many are going and a status.
 // Migration 024 adds them to the poll's session rows (s.ev); before that they are read from the session itself.
@@ -127,13 +130,19 @@ function evLine(s) {
   const bits = [e.loc ? '📍 ' + h.esc(e.loc) : '', e.cancelled || s.started ? '' : e.going + ' going' + (e.max ? ' of ' + e.max : '')].filter(Boolean);
   return bits.length || pill ? `<br><span class="small muted evsub">${bits.join(' · ')}</span>${pill ? ' ' + pill : ''}` : '';
 }
-function homeHTML() {
-  const mine = h.LS.get('pz-polls', []);
-  return `<div class="card" id="pollcard"><h2 style="margin-top:0">Find a time</h2><p class="small muted">Ask your group which hours they are usually free, see the best time on a heatmap, then create a session for that time. Reuse the same poll every month.</p>
+// PP-57: the poll list moved to the Play tab (app.js groups it); creating a poll is on the Create tab.
+function createHTML() {
+  return `<div class="createform" id="pollcard"><p class="small muted">Ask your group which hours they are usually free, see the best time on a heatmap, then create a session for that time. Reuse the same poll every month.</p>
   <label for="newpoll"><b>Title</b> <span class="small muted">(required: what is this poll for?)</span></label>
   <div class="row"><input id="newpoll" required aria-required="true" placeholder="e.g. Monthly Singles" class="grow" aria-label="Poll title (required)" maxlength="60"><button class="btn" id="createpoll">Create poll</button></div>
-  <div class="small warnbox" id="newpollerr" role="alert" hidden></div>
-  ${mine.length ? `<div id="polllist"><h3>Your polls on this device</h3>${mine.map(x => homeRow(x, x.gone ? 'gone' : null)).join('')}</div>` : ''}</div>`;
+  <div class="small warnbox" id="newpollerr" role="alert" hidden></div></div>`;
+}
+// Play tab items: needs = a poll this device answers but has not answered yet; past = the poll is gone.
+function playItems() {
+  return h.LS.get('pz-polls', []).map(x => {
+    const org = x.role === 'organizer' && !!x.key, ans = !!((resp(x.id) || {}).token);
+    return { id: x.id, at: x.at || 0, past: !!x.gone, needs: !x.gone && !org && !ans, html: homeRow(x, x.gone ? 'gone' : null) };
+  });
 }
 function homeSessions() {
   const polls = new Set(h.LS.get('pz-polls', []).map(x => x.id));
@@ -147,7 +156,7 @@ function sessionRow(helpers, x) {
   // PP-53: same card as the sessions on this phone: details, and the answer badge ("Not signed up" until Join).
   const det = h.cardDetailHTML ? (ev || !x.ended ? h.cardDetailHTML(ev, { ended: !!x.ended, started: !!x.started }) : '') : evLine(x);
   const badge = h.ansBadgeHTML ? ' ' + h.ansBadgeHTML('none', !!x.ended) : '';
-  return `<div class="row minerow pollsessrow sesscard${(ev || {}).cancelled ? ' cancelledcard' : ''}${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-ans="none" data-fitstate="${f ? f.state : ''}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a></span><span class="sdl sdpills"><span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${badge}${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}</span><span class="sdl small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) + (x.time ? '' : ' <span class="sdnone">· start time not set</span>') : ''}</span>${det}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
+  return `<div class="row minerow pollsessrow sesscard${(ev || {}).cancelled ? ' cancelledcard' : ''}${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-ans="none" data-fitstate="${f ? f.state : ''}"><span class="grow"><span class="sdl sdtitle"><a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a></span><span class="sdl sdpills"><span class="pill ptype">Session</span> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${badge}${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}</span><span class="sdl small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) + (x.time ? '' : ' <span class="sdnone">· start time not set</span>') : ''}</span>${det}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
 // Gender saved on this device (profile), sent with the poll Join so the new roster entry gets it. null = not set.
 const profileGender = () => { const pr = window.PLRating && window.PLRating.profile(); return (pr && (pr.g === 'M' || pr.g === 'F')) ? pr.g : null; };
@@ -184,8 +193,8 @@ function bindRows(helpers) {
 }
 function bindHome(helpers) {
   h = helpers;
-  bindHomeNoRefresh();
-  bindRows(h);
+  bindCreate();
+  bindList();
   refreshHome();
 }
 async function refreshHome() {
@@ -210,10 +219,9 @@ async function refreshHome() {
   try { await loadEv(sess); } catch (e) { }
   sess = sess.map(s => { const e = evFor(s); return e && !s.ev ? Object.assign({}, s, { ev: e }) : s; });
   h.LS.set('pz-pollsess', sess);
-  const card = h.$('#pollcard'); if (card) { card.outerHTML = homeHTML(); bindHomeNoRefresh(); }
   h.rerenderHomeList();
 }
-function bindHomeNoRefresh() {
+function bindCreate() {
   const b = h.$('#createpoll'); if (b) b.onclick = async () => {
     const name = h.cleanName(h.$('#newpoll').value, 60), err = h.$('#newpollerr');
     if (!name || name.length < 2 || isUntitled(name)) {
@@ -224,6 +232,9 @@ function bindHomeNoRefresh() {
     try { const j = await rpc('pl_create_poll', { p_name: name }); remember(j.id, j.key, name, 'organizer'); location.hash = pl(j.id, j.key).slice(1); }
     catch (e) { h.toast((e && e.message) || 'Could not create the poll.', 5000); b.disabled = false; }
   };
+}
+function bindList() {
+  bindRows(h);
   h.app.querySelectorAll('[data-pforget]').forEach(x => x.onclick = ev => {
     ev.preventDefault(); const id = x.dataset.pforget; const p = h.LS.get('pz-polls', []).find(y => y.id === id) || { name: 'this poll' };
     if (!confirm('Remove “' + titleOf(p.name) + '” from this device’s list? The poll is not deleted.')) return;
@@ -291,6 +302,7 @@ async function bootResponder() {
   if (j.me) loadEv(j.sessions).then(ch => { if (ch && P === j && R === r0 && !dirty && !editing() && h.$('#pollsess')) h.$('#pollsess').outerHTML = sessCardHTML(); bindSessRows(); }).catch(() => { });
   if (tok && !j.me) h.LS.set('pz-presp-' + R.id, null);
   if (j.me) { remember(R.id, null, j.name, 'responder'); sel = new Set(j.me.slots || []); maxSel = C().normMax(j.me.max); saveMySlots(R.id, j.me.slots); }
+  else remember(R.id, null, j.name, 'responder'); // PP-57: listed on the Play tab under Needs your reply until answered
   renderResponder();
 }
 function sessCardHTML() {
@@ -308,6 +320,7 @@ function renderResponder() {
   h.app.innerHTML = `<div class="card" id="pollresp"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
   <p>Tap the hours you’re <b>usually free</b> to play. Drag to mark several at once. ${me ? 'You can change your answer anytime on this device.' : ''}</p>
   <label>Your name <input id="pname" data-keep="pname" maxlength="30" value="${h.esc(nameV)}" autocomplete="name" placeholder="First name and last initial"></label>
+  ${usualHTML()}
   <div class="pgrid-wrap">${gridHTML('pick')}</div>
   ${maxHTML()}
   <div class="row"><span class="small muted grow" id="pcount"></span><button type="button" class="btn sec sm" id="pclear">Clear</button></div>
@@ -316,13 +329,36 @@ function renderResponder() {
   <div class="card" id="pollrating"><h2 style="margin-top:0">Your skill level <span class="small muted">(optional)</span></h2>
   <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}${pollGenderHTML()}</div>
   ${me ? sessCardHTML() : ''}`;
-  countLine(); bindGrid(); bindMax();
+  countLine(); bindGrid(); bindMax(); bindUsual();
   if (window.PLRating) window.PLRating.rpBind(h.app, st => { if (!window.PLRating.rpErr('poll')) window.PLRating.saveProfile(st.dr, st.sr); });
   bindPollGender();
   h.$('#pclear').onclick = () => { sel = new Set(); dirty = true; renderResponderKeepName(); };
   h.$('#psave').onclick = saveResponse;
   h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; });
 }
+// PP-57: "Apply my usual times" marks the hours that fall in the player's Usual availability (Settings, Your profile).
+// Stored codes are day * 3 + block (day 0 = Sunday, as in the grid); blocks go by each hour's start: morning = before 12 PM,
+// afternoon = 12 PM to 5 PM, evening = 5 PM and later. It only adds marks (never removes) and never sends the answer.
+const blockOf = hr => hr < 12 ? 0 : hr < 17 ? 1 : 2;
+function usualMatch(av, slots) { const want = new Set(av || []); return (slots || []).filter(s => want.has(Math.floor(s / NH) * 3 + blockOf(H0 + s % NH))); }
+const allSlots = () => Array.from({ length: 7 * NH }, (_, i) => i);
+const myUsual = () => (window.PLRating && window.PLRating.usual ? window.PLRating.usual() : []);
+const usualWords = av => (window.PLRating && window.PLRating.usualSummary ? window.PLRating.usualSummary(av) : '');
+function usualHTML() {
+  const av = myUsual(); if (!av.length) return '';
+  return `<div class="pusual" id="pusual"><button type="button" class="btn sec" id="papplyusual">Apply my usual times</button><span class="small muted pusualsum">Your usual times: ${h.esc(usualWords(av))}</span><p class="small pusualmsg" id="papplymsg" role="status" aria-live="polite" hidden></p></div>`;
+}
+function applyUsual() {
+  const av = myUsual(), m = usualMatch(av, allSlots()), w = usualWords(av); let added = 0;
+  m.forEach(s => { if (!sel.has(s)) { sel.add(s); added++; } });
+  if (added) { dirty = true; h.app.querySelectorAll('#pgrid .pc').forEach(el => { const on = sel.has(+el.dataset.slot); el.classList.toggle('on', on); el.setAttribute('aria-selected', String(on)); }); countLine(); }
+  const send = P && P.me ? 'Update my answer' : 'Send my hours';
+  const msg = !m.length ? `None of this poll’s hours match your usual times${w ? ' (' + w + ')' : ''}. Mark your hours on the grid.`
+    : !added ? `All ${m.length} hours that match your usual times are already marked.`
+    : `Marked ${added} ${added === 1 ? 'hour' : 'hours'} that match your usual times. Nothing is sent yet: check the grid, then tap “${send}”.`;
+  const el = h.$('#papplymsg'); if (el) { el.hidden = false; el.textContent = msg; el.dataset.added = String(added); el.dataset.matched = String(m.length); }
+}
+function bindUsual() { const b = h.$('#papplyusual'); if (b) b.onclick = applyUsual; }
 // "How many games will you play?" Any (default) or 1-4. Saved with the answer; the organizer sees "max N" next to the name.
 const MAX_OPTS = [[null, 'Any'], [1, '1'], [2, '2'], [3, '3'], [4, '4']];
 function maxHTML() {
@@ -565,6 +601,7 @@ async function createSession() {
   finally { busy = false; const bb = h.$('#pscreate'); if (bb) bb.disabled = false; }
 }
 
-window.PLPollUI = { matchWith: helpers => { h = helpers; return match(); }, boot, stop, homeHTML: helpers => { h = helpers; return homeHTML(); }, bindHome,
+window.PLPollUI = { matchWith: helpers => { h = helpers; return match(); }, boot, stop, createHTML: helpers => { h = helpers; return createHTML(); }, bindHome,
+  playItems: helpers => { h = helpers; return playItems(); }, bindList: helpers => { h = helpers; bindList(); }, usualMatch,
   homeSessions: helpers => { h = helpers; return homeSessions(); }, fitOf: (helpers, x) => { h = helpers; return x.ended ? null : fitOf(x.poll, x); }, sessionRow, bindRows, bestBlock, counts, NH, H0 };
 })();

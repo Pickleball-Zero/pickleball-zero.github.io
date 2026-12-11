@@ -535,3 +535,30 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 .modal{z-index:35}
 /* On the tab screens a toast shown at the top must not also be pinned to the bottom (it stretched to full height) */
 body.hometabbed .toast.hdr,body.hometabbed .toast.top{bottom:auto}
+
+/* PP-57: Play tab groups and type badges, Create tab options, Usual availability (Settings) and "Apply my usual times" (poll page) */
+.pill.ptype{background:transparent;border:1px solid var(--ink);color:var(--ink);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.minerow .pill.ptype{margin-left:0}
+.pill.pans{background:var(--ok);color:#fff}[data-theme=dark] .pill.pans{color:#06130d}
+.pill.pans-no,[data-theme=dark] .pill.pans-no{background:var(--warnbg);color:var(--warn);border:1px solid var(--warn)}
+.homesec.homereply{border:2px solid var(--warn)}.homesec.homereply h2{color:var(--warn)}.homesub{margin:0 0 4px}
+#playempty h2{margin-top:0}#playjoin .joinbox{margin-top:8px}#playjoin #privacyline{margin-bottom:0}
+.copt{padding:0;overflow:hidden}.copt.open{border:2px solid var(--brand)}
+.copthead{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;padding:12px 14px;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.copthead:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
+.copttxt{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}.copttxt b{font-size:18px}
+.coptico{display:inline-flex;flex:none;width:44px;height:44px;align-items:center;justify-content:center;border-radius:12px;background:var(--chip);color:var(--brand)}
+.coptico svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.coptchev{flex:none;width:12px;height:12px;border-right:3px solid var(--muted);border-bottom:3px solid var(--muted);transform:rotate(-45deg);margin-right:6px;transition:transform .15s}
+.copt.open .coptchev{transform:rotate(45deg)}
+.coptbody{padding:4px 14px 14px;border-top:1px solid var(--line)}
+.avset{border:0;padding:0;margin:14px 0 4px;min-width:0}.avset legend{padding:0;margin-bottom:2px}
+.avtbl{display:grid;grid-template-columns:48px repeat(3,minmax(0,1fr));gap:6px;align-items:center}
+.avh{font-size:13px;font-weight:800;text-align:center;line-height:1.2}.avh small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+.avday{font-weight:800}
+.avc{min-height:48px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:20px;font-weight:900;cursor:pointer}
+.avc[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}.avc[aria-pressed=true]::after{content:"✓"}
+[data-theme=dark] .avc[aria-pressed=true]{color:#06130d}
+.avc:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.pusual{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 4px}.pusualmsg{flex-basis:100%;margin:0;font-weight:700;color:var(--brand)}
+

@@ -547,6 +547,33 @@ body.hometabbed.kbopen .hometabs{display:none}body.hometabbed.kbopen{padding-bot
 /* On the tab screens a toast shown at the top must not also be pinned to the bottom (it stretched to full height) */
 body.hometabbed .toast.hdr,body.hometabbed .toast.top{bottom:auto}
 
+/* PP-57: Play tab groups and type badges, Create tab options, Usual availability (Settings) and "Apply my usual times" (poll page) */
+.pill.ptype{background:transparent;border:1px solid var(--ink);color:var(--ink);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.minerow .pill.ptype{margin-left:0}
+.pill.pans{background:var(--ok);color:#fff}[data-theme=dark] .pill.pans{color:#06130d}
+.pill.pans-no,[data-theme=dark] .pill.pans-no{background:var(--warnbg);color:var(--warn);border:1px solid var(--warn)}
+.homesec.homereply{border:2px solid var(--warn)}.homesec.homereply h2{color:var(--warn)}.homesub{margin:0 0 4px}
+#playempty h2{margin-top:0}#playjoin .joinbox{margin-top:8px}#playjoin #privacyline{margin-bottom:0}
+.copt{padding:0;overflow:hidden}.copt.open{border:2px solid var(--brand)}
+.copthead{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;padding:12px 14px;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.copthead:focus-visible{outline:3px solid var(--brand);outline-offset:-3px}
+.copttxt{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}.copttxt b{font-size:18px}
+.coptico{display:inline-flex;flex:none;width:44px;height:44px;align-items:center;justify-content:center;border-radius:12px;background:var(--chip);color:var(--brand)}
+.coptico svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.coptchev{flex:none;width:12px;height:12px;border-right:3px solid var(--muted);border-bottom:3px solid var(--muted);transform:rotate(-45deg);margin-right:6px;transition:transform .15s}
+.copt.open .coptchev{transform:rotate(45deg)}
+.coptbody{padding:4px 14px 14px;border-top:1px solid var(--line)}
+.avset{border:0;padding:0;margin:14px 0 4px;min-width:0}.avset legend{padding:0;margin-bottom:2px}
+.avtbl{display:grid;grid-template-columns:48px repeat(3,minmax(0,1fr));gap:6px;align-items:center}
+.avh{font-size:13px;font-weight:800;text-align:center;line-height:1.2}.avh small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+.avday{font-weight:800}
+.avc{min-height:48px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:20px;font-weight:900;cursor:pointer}
+.avc[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}.avc[aria-pressed=true]::after{content:"✓"}
+[data-theme=dark] .avc[aria-pressed=true]{color:#06130d}
+.avc:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.pusual{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 4px}.pusualmsg{flex-basis:100%;margin:0;font-weight:700;color:var(--brand)}
+
+
 </style>
 </head>
 <body>
@@ -3383,9 +3410,34 @@ const rtg = id => { const sg = SINGLES(), v = ratingOf(P(id), sg); if (v == null
 // The ratings a player picked live on this device so they follow them to new sessions (alongside the last name used).
 // g = gender for mixed pairing ('M', 'F' or '' = not set), kept on this device like the ratings. Older profiles have no g.
 const gOf = v => (v === 'M' || v === 'F') ? v : '';
-const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr), g: gOf(p.g) }; };
+// PP-57: av = Usual availability, a sorted list of day * 3 + block (day 0 = Sunday, as in the poll grid; block 0 = morning
+// before 12 PM, 1 = afternoon 12-5 PM, 2 = evening 5 PM and later). It lives in pz-profile, so linked devices and the recovery
+// copy carry it like the rest of the profile. An empty list is stored as no av at all.
+const avOf = v => Array.isArray(v) ? [...new Set(v.filter(n => Number.isInteger(n) && n >= 0 && n < 21))].sort((a, b) => a - b) : [];
+const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr), g: gOf(p.g), av: avOf(p.av) }; };
 // g omitted (undefined) keeps the saved gender.
-const saveProfile = (dr, sr, name, g) => { const old = profile(); LS.set('pz-profile', { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr, g: g === undefined ? old.g : gOf(g) }); };
+// av omitted (undefined) keeps the saved usual availability; other fields already in pz-profile are kept as they are.
+const saveProfile = (dr, sr, name, g, av) => {
+  const old = profile(), raw = LS.get('pz-profile', null);
+  const o = Object.assign({}, raw && typeof raw === 'object' ? raw : {}, { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr, g: g === undefined ? old.g : gOf(g) });
+  if (av !== undefined) { const a = avOf(av); if (a.length) o.av = a; else delete o.av; }
+  LS.set('pz-profile', o);
+};
+// "Tue, Thu evenings · Sat mornings": days with the same times are grouped, Monday first.
+const AV_DAYS = [1, 2, 3, 4, 5, 6, 0], AV_DS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], AV_DL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const AV_BLOCKS = [['Morning', 'before 12 PM', 'mornings'], ['Afternoon', '12–5 PM', 'afternoons'], ['Evening', '5 PM+', 'evenings']];
+function usualSummary(v) {
+  const av = new Set(avOf(v)); if (!av.size) return '';
+  if (av.size === 21) return 'Any day, any time';
+  const groups = [];
+  for (const d of AV_DAYS) { const bl = [0, 1, 2].filter(b => av.has(d * 3 + b)); if (!bl.length) continue; const k = bl.join(''); let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, bl, days: [] }); g.days.push(d); }
+  const blW = bl => bl.map(b => AV_BLOCKS[b][2]).join(' and ');
+  const one = g => { const s = g.days.join(','), all = g.bl.length === 3;
+    if (g.days.length === 7) { const w = blW(g.bl); return w.charAt(0).toUpperCase() + w.slice(1) + ' every day'; }
+    const ds = s === '1,2,3,4,5' ? (all ? 'Weekdays' : 'Weekday') : s === '6,0' ? (all ? 'Weekends' : 'Weekend') : g.days.map(d => AV_DS[d]).join(', ');
+    return ds + ' ' + (all ? 'all day' : blW(g.bl)); };
+  return groups.map(one).join(' · ');
+}
 // After picking a name from the list: if that roster entry has a gender and this device has none saved, remember it.
 const rememberGender = pid => { const g = gOf(P(pid).g); if (g && !profile().g) saveProfileGender(g); };
 const saveProfileGender = g => { const o = profile(); saveProfile(o.dr, o.sr, null, g); };
@@ -3502,7 +3554,7 @@ function openMaxGames(pid) {
   };
   const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
-window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS };
+window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS, usual: () => profile().av, usualSummary };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
 // Formats offered for a game type (Discovery ladder is doubles only; the other three work for both; rotate means rotating partners in doubles, opponents in singles).
@@ -4765,7 +4817,7 @@ function confirmForget(s) {
   forgetSession(s.id);
   renderHome();
 }
-// ---------- PP-53: session cards on the Sessions tab
+// ---------- PP-53: session cards (PP-57: on the Play tab)
 // Each card shows title, date and start time, location, game type, players as going/max and the waitlist, plus this phone's own answer as a badge.
 // pl_session_status only returns name, date, time, ended and started, so the details come from pl_get_session (no database change) and are kept
 // on this phone in pz-sdet (never synced) so the list paints at once and still shows something with no signal.
@@ -4832,7 +4884,7 @@ function mineRow(s, state) {
   const openHref = role === 'organizer' ? sl(s.id, 'admin', s.key) : role === 'spectator' ? sl(s.id) : playerHref;
   const roleLabel = role === 'organizer' ? 'Organizer' : role === 'spectator' ? 'Spectator' : 'Player';
   const ans = myAnswerOf(s.id, d);
-  const label = `<span class="pill role-${role}">${roleLabel}</span>` + (state === 'gone' ? '' : ' ' + ansBadgeHTML(ans, ended));
+  const label = `<span class="pill ptype">Session</span> <span class="pill role-${role}">${roleLabel}</span>` + (state === 'gone' ? '' : ' ' + ansBadgeHTML(ans, ended));
   const rm = `<button type="button" class="btn sec sm minerm" data-forget="${esc(s.id)}" aria-label="Remove ${esc(s.name || 'session')} from this device">×</button>`;
   const del = (role === 'organizer' && s.key && state !== 'gone') ? `<button type="button" class="btn bad sm" data-dbdel="${esc(s.id)}">Delete from database</button>` : '';
   const links = state === 'gone'
@@ -4891,33 +4943,50 @@ async function refreshMineList() {
   LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); if (!u) return x; const o = Object.assign({}, x, { name: u.name, gone: !!u.gone }); if (u.metaOk) { ['date', 'time'].forEach(k => { if (u[k]) o[k] = u[k]; else delete o[k]; }); o.ended = !!u.ended; o.started = !!u.started; } return o; }));
   rerenderHomeList();
 }
-// The home list: Current (in progress, highlighted, always first), Upcoming (future date, not started), Previous (ended).
+// The home list (PP-57: the Play tab). Needs your reply (polls this device has not answered), Current (in progress, highlighted),
+// Upcoming (sessions with a future date, then open polls you answered or organize), Leagues, Past (ended sessions, polls and
+// leagues that are gone). Empty groups are hidden; with nothing at all the Play tab shows a short note and a way to Create.
 // Sessions created from a poll this device answered appear here too, with a one-tap Join (see live/poll.js).
 const homeStates = {};
 function homeListHTML() {
   const mine = LS.get('pz-mine', []);
   const ids = new Set(mine.map(x => x.id));
   const extra = pollsOn() ? window.PLPollUI.homeSessions(pollHelpers()).filter(x => !ids.has(x.sid)) : [];
-  if (!mine.length && !extra.length) return '';
+  const wrap = x => ({ at: x.at, html: () => x.html });
+  const polls = pollsOn() && window.PLPollUI.playItems ? window.PLPollUI.playItems(pollHelpers()) : [];
+  const lgs = leaguesOn() && window.PLLeagueUI.playItems ? window.PLLeagueUI.playItems(leagueHelpers()) : [];
+  if (!mine.length && !extra.length && !polls.length && !lgs.length) return REMOTE ? '<div id="minelist">' + playEmptyHTML() + '</div>' : '';
   const dets = sdetAll();
   const items = mine.map(s => ({ b: s.gone ? 'previous' : sessionBucket(Object.assign({}, s, { cancelled: !!(dets[s.id] && dets[s.id].cancelled) })), s, html: () => mineRow(s, s.gone ? 'gone' : homeStates[s.id]) }))
     .concat(extra.map(x => { const f = window.PLPollUI.fitOf ? window.PLPollUI.fitOf(pollHelpers(), x) : null; return { b: sessionBucket(x), s: { id: x.sid, date: x.date, time: x.time, at: x.added || 0 }, fit: f && f.state === 'whole' ? 0 : 1, html: () => window.PLPollUI.sessionRow(pollHelpers(), x) }; }));
   const key = x => (x.s.date || '') + ' ' + (x.s.time || '');
+  const byAt = (p, q) => (q.at || 0) - (p.at || 0);
   const cur = items.filter(x => x.b === 'current').sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
-  // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time.
-  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0));
-  const prev = items.filter(x => x.b === 'previous').sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0));
-  const sec = (id, cls, title, list) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${list.map(x => x.html()).join('')}</section>` : '';
-  return `<div id="minelist">${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming Sessions', up)}${sec('home-previous', 'card', 'Previous Sessions', prev)}
-  <p class="small muted homenote">Your sessions on this device. This list lives on this phone or computer. Removing an entry here does not delete the session for anyone else.</p></div>`;
+  // Upcoming: poll sessions this device is free for ("You're free then") first, then by date and time; open polls after the sessions.
+  const up = items.filter(x => x.b === 'upcoming').sort((p, q) => ((p.fit == null ? 1 : p.fit) - (q.fit == null ? 1 : q.fit)) || (key(p) < key(q) ? -1 : key(p) > key(q) ? 1 : 0))
+    .concat(polls.filter(p => !p.needs && !p.past).sort(byAt).map(wrap));
+  const prev = items.filter(x => x.b === 'previous').sort((p, q) => (key(q) || '') > (key(p) || '') ? 1 : (key(q) || '') < (key(p) || '') ? -1 : (q.s.at || 0) - (p.s.at || 0))
+    .concat(polls.filter(p => p.past).sort(byAt).map(wrap), lgs.filter(l => l.past).sort(byAt).map(wrap));
+  const reply = polls.filter(p => p.needs).sort(byAt).map(wrap);
+  const leagues = lgs.filter(l => !l.past).sort(byAt).map(wrap);
+  const sec = (id, cls, title, list, note) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${note || ''}${list.map(x => x.html()).join('')}</section>` : '';
+  return `<div id="minelist">${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${sec('home-previous', 'card', 'Past', prev)}
+  <p class="small muted homenote">Your sessions, polls and leagues on this device. This list lives on this phone or computer. Removing an entry here does not delete it for anyone else.</p></div>`;
+}
+function playEmptyHTML() {
+  return `<div class="card" id="playempty"><h2>Nothing here yet</h2><p>When an organizer sends you a session or poll link, open it and it shows up here, with your sign-ups and answers.</p>
+  <p class="small muted">Organizing games? Start a session, a Find a time poll or a league on the Create tab.</p><div class="row"><button type="button" class="btn" data-gohome="create" id="playgocreate">Go to Create</button></div></div>`;
 }
 function rerenderHomeList() {
   if (!route || route.view !== 'home') return;
   const box = $('#minelist'); const html = homeListHTML();
   if (box) box.outerHTML = html || ''; else if (html) { const c = app.querySelector('.card'); if (c) c.insertAdjacentHTML('afterend', html); }
   bindMineList();
-  if (pollsOn()) window.PLPollUI.bindRows(pollHelpers());
+  if (pollsOn()) { if (window.PLPollUI.bindList) window.PLPollUI.bindList(pollHelpers()); else window.PLPollUI.bindRows(pollHelpers()); }
+  if (leaguesOn() && window.PLLeagueUI.bindList) window.PLLeagueUI.bindList(leagueHelpers());
+  bindGoHome();
 }
+function bindGoHome() { app.querySelectorAll('[data-gohome]').forEach(b => { b.onclick = ev => { ev.preventDefault(); goTab(b.dataset.gohome); }; }); }
 
 // ---------- TV
 function renderTV() {
@@ -4975,18 +5044,51 @@ function bindJoinSession() {
   $('#joinurl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); goJoin(); } };
 }
 
-// ---------- PP-49 / PP-54: tabs on the /live/ main screen (Sessions, Leagues, Polls, History, Settings). Multi-phone build only; the one-device root site has no home screen.
-// Mapping: Sessions = the create-session card + this device's session list; Leagues = the Leagues card; Polls = the Find a time card;
-// History = the Play History card (including its empty-state Restore / Add a game); Settings = Your profile, Your devices, theme, Terms of Use and the app version (it was the Devices tab; #/home/devices still opens it).
-// Routes: #/home/<tab>. #/ (bare) shows the last tab (localStorage pz-home-tab, default sessions) without adding a history entry.
-const HOME_TABS = [['sessions', 'Sessions'], ['leagues', 'Leagues'], ['polls', 'Polls'], ['history', 'History'], ['settings', 'Settings']];
+// ---------- PP-49 / PP-54 / PP-57: tabs on the /live/ main screen (Play, History, Create, Settings). Multi-phone build only; the one-device root site has no home screen.
+// Mapping: Play = everything on this device you take part in or organize (sessions, polls, leagues), grouped, with no creation forms;
+// History = the Play History card (including its empty-state Restore / Add a game); Create = start a Session, a Find a time poll or a League;
+// Settings = Your profile (with Usual availability), Your devices, theme, Terms of Use and the app version (it was the Devices tab; #/home/devices still opens it).
+// Routes: #/home/<tab>, and #/home/create/<session|poll|league> opens that option. #/ (bare) shows the last tab (localStorage pz-home-tab,
+// default play) without adding a history entry. The old tabs Sessions, Leagues and Polls (saved tab or link) open Play.
+const HOME_TABS = [['play', 'Play'], ['history', 'History'], ['create', 'Create'], ['settings', 'Settings']];
 const TAB_ICON = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2.5" width="12" height="13" rx="6"/><path d="M10 15.5V21"/><circle cx="19" cy="18.5" r="2"/></svg>',
+  create: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>',
   sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14M3 12h18"/></svg>',
   leagues: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M9 17h6v3H9z"/></svg>',
   polls: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 13v3l2 1"/></svg>',
   history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
 };
+// ---------- PP-57: Create tab. Three options, each a card that opens to its full form; one is open at a time (kept for this browser tab).
+const CREATE_OPTS = [['session', 'Session', 'A round robin with live scores from every phone.', 'sessions'], ['poll', 'Find a time poll', 'Ask your group when they are free, then pick the best time.', 'polls'], ['league', 'League', 'Link weekly sessions into one league with overall standings.', 'leagues']];
+let createOpen = null; try { createOpen = sessionStorage.getItem('pz-create-open'); } catch (e) { }
+function sessionCreateHTML() {
+  return `<p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
+  <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
+  <div class="row gametype" id="newgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-newgt="doubles" aria-pressed="true">Doubles</button><button type="button" data-newgt="singles" aria-pressed="false">Singles</button></div><span class="small muted">Pick the format after creating.</span></div>
+  <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
+  <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV"></div>
+  <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>`;
+}
+function createHubHTML() {
+  const body = { session: sessionCreateHTML(), poll: pollsOn() ? window.PLPollUI.createHTML(pollHelpers()) : '<p class="muted">Polls are not available right now.</p>', league: leaguesOn() ? window.PLLeagueUI.createHTML(leagueHelpers()) : '<p class="muted">Leagues are not available right now.</p>' };
+  return `<div class="card" id="createhub"><h1>Create</h1><p class="small muted">For organizers. Each one gives you private organizer controls and links to share. Just playing? Nothing to do here: open the link your organizer sends and it shows up on Play.</p></div>` +
+    CREATE_OPTS.map(([k, t, d, ic]) => { const on = createOpen === k; return `<div class="card copt${on ? ' open' : ''}" id="copt-${k}" data-copt="${k}"><button type="button" class="copthead" id="copth-${k}" data-coptbtn="${k}" aria-expanded="${on}" aria-controls="coptb-${k}"><span class="coptico">${TAB_ICON[ic]}</span><span class="copttxt"><b>${t}</b><span class="small muted">${d}</span></span><span class="coptchev" aria-hidden="true"></span></button><div class="coptbody" id="coptb-${k}" role="region" aria-labelledby="copth-${k}"${on ? '' : ' hidden'}>${body[k]}</div></div>`; }).join('');
+}
+function setCreateOpen(k, scroll) {
+  createOpen = CREATE_OPTS.some(x => x[0] === k) ? k : null;
+  try { if (createOpen) sessionStorage.setItem('pz-create-open', createOpen); else sessionStorage.removeItem('pz-create-open'); } catch (e) { }
+  document.querySelectorAll('.copt').forEach(c => { const on = c.dataset.copt === createOpen; c.classList.toggle('open', on); const b = c.querySelector('.copthead'); if (b) b.setAttribute('aria-expanded', String(on)); const bd = c.querySelector('.coptbody'); if (bd) bd.hidden = !on; });
+  if (createOpen && scroll) { const c = $('#copt-' + createOpen); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); }
+}
+function bindCreateHub() { document.querySelectorAll('[data-coptbtn]').forEach(b => { b.onclick = () => setCreateOpen(createOpen === b.dataset.coptbtn ? null : b.dataset.coptbtn, true); }); }
+function playJoinHTML() {
+  return `<div class="card" id="playjoin"><div class="row"><span class="grow small muted">Got a session link in a text or chat?</span><button class="btn sec" id="joinsess" type="button" aria-expanded="false" aria-controls="joinbox">🔗 Join session</button></div>
+  <div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>
+  ${privacyHTML()}</div>`;
+}
+const privacyHTML = () => `<p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices or turn on a recovery code, an encrypted copy that only your devices and your code can read), and you can remove them anytime.</p>`;
 // ---------- PP-54: Settings tab (profile on this phone, devices, theme, terms, version)
 // "Your profile" shows what pz-profile holds (name, gender, doubles and singles level) and edits it through the same helpers the sign-up and poll cards use.
 let setEdit = false, setDraft = null;
@@ -4995,8 +5097,8 @@ function profileCardHTML() {
   const p = profile();
   if (!setEdit) {
     return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
-    <p class="small muted">Saved on this device, and copied to your linked devices and your recovery copy if you use them. It fills in your name and skill level when you join a session or answer a poll.</p>
-    <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div></dl>
+    <p class="small muted">Saved on this device, and copied to your linked devices and your recovery copy if you use them. It fills in your name and skill level when you join a session or answer a poll, and your usual times can mark a poll for you with one tap.</p>
+    <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div><div><dt>Usual availability</dt><dd id="pf-av">${p.av.length ? esc(usualSummary(p.av)) : '<span class="muted">Not set</span>'}</dd></div></dl>
     <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div></div>`;
   }
   return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
@@ -5004,24 +5106,37 @@ function profileCardHTML() {
     <input id="pf-nameinp" class="setinput" type="text" autocomplete="off" maxlength="30" placeholder="Your name" value="${esc(setDraft.name)}">
     <div class="row pgend" style="margin-top:10px"><span class="small muted grow">Gender (for mixed pairing, optional)</span>${genderPickHTML('data-sg', setDraft.g, 'Gender (optional)')}</div>
     <p class="small muted" style="margin:10px 0 4px">Self-reported skill level. NR = not rated.</p>${rpHTML('settings')}
+    ${availEditHTML(setDraft.av)}
     <div class="small warnbox" id="pf-err" role="alert" hidden></div>
     <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="pf-save">Save profile</button><button type="button" class="btn sec" id="pf-cancel">Cancel</button></div></div>`;
+}
+// Usual availability editor: one row per day (Monday first), three toggles per row, each at least 48 px tall.
+function availEditHTML(av) {
+  const on = new Set(avOf(av));
+  return `<fieldset class="avset" id="pf-av-edit"><legend><b>Usual availability</b> <span class="small muted">(optional)</span></legend>
+  <p class="small muted" style="margin:2px 0 8px">Tap the times you can usually play. On a Find a time poll, “Apply my usual times” marks the matching hours for you (you still send your answer yourself).</p>
+  <div class="avtbl" role="group" aria-label="Usual availability"><span class="avh"></span>${AV_BLOCKS.map(([l, s]) => `<span class="avh">${l}<small>${s}</small></span>`).join('')}
+  ${AV_DAYS.map(d => `<span class="avday" title="${AV_DL[d]}">${AV_DS[d]}</span>` + [0, 1, 2].map(b => `<button type="button" class="avc" data-av="${d * 3 + b}" aria-pressed="${on.has(d * 3 + b)}" aria-label="${AV_DL[d]} ${AV_BLOCKS[b][0].toLowerCase()}"></button>`).join('')).join('')}</div>
+  <div class="row" style="margin-top:8px"><span class="small muted grow" id="pf-avsum">${on.size ? esc(usualSummary([...on])) : 'Not set'}</span><button type="button" class="btn sec sm" id="pf-avclear">Clear times</button></div></fieldset>`;
 }
 function bindProfileCard() {
   const card = $('#setprofile'); if (!card) return;
   const redraw = () => { card.outerHTML = profileCardHTML(); bindProfileCard(); };
-  const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
+  const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g, av: p.av.slice() }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
   const inp = $('#pf-nameinp'); if (!inp) return;
   inp.oninput = () => { setDraft.name = inp.value; };
   card.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { setDraft.g = b.dataset.sg; card.querySelectorAll('[data-sg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.sg === setDraft.g))); });
   rpBind(card);
+  const avSync = () => { const s = new Set(setDraft.av); card.querySelectorAll('[data-av]').forEach(x => x.setAttribute('aria-pressed', String(s.has(+x.dataset.av)))); const sm = $('#pf-avsum'); if (sm) sm.textContent = s.size ? usualSummary(setDraft.av) : 'Not set'; };
+  card.querySelectorAll('[data-av]').forEach(b => b.onclick = () => { const v = +b.dataset.av, s = new Set(setDraft.av); if (s.has(v)) s.delete(v); else s.add(v); setDraft.av = avOf([...s]); avSync(); });
+  const avc = $('#pf-avclear'); if (avc) avc.onclick = () => { setDraft.av = []; avSync(); };
   $('#pf-cancel').onclick = () => { setEdit = false; setDraft = null; delete RPS.settings; redraw(); };
   $('#pf-save').onclick = () => {
     const err = $('#pf-err'), name = window.PLEngine.cleanName(setDraft.name, 30);
     const bad = !name || name.length < 2 ? 'Type your name (at least 2 characters).' : rpErr('settings') ? 'Fix the level first: a number from 2.000 to 8.000, or pick a level.' : '';
     if (bad) { err.hidden = false; err.textContent = bad; return; }
     const st = RPS.settings;
-    saveProfile(st.dr, st.sr, name, setDraft.g); LS.set('pz-last-name', name);
+    saveProfile(st.dr, st.sr, name, setDraft.g, setDraft.av); LS.set('pz-last-name', name);
     setEdit = false; setDraft = null; delete RPS.settings; redraw(); toast('Profile saved');
   };
 }
@@ -5041,7 +5156,7 @@ function dataInfoHTML() {
   return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
   <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
   <h3>On this phone</h3>
-  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level and usual availability), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
   <h3>On your linked devices</h3>
   <p>If you link devices (Your devices, above), they share what you organize (with the organizer links), the sessions you joined or follow (with the player you picked, so the other device shows who you are and can act as that player), your poll answers, your profile and your Play History. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. If two devices picked different players in the same session, or answered a poll as different people, each device keeps its own. Play History is combined, so no game is lost. Your theme choice stays on each device.</p>
   <h3>Your recovery code</h3>
@@ -5072,23 +5187,24 @@ function bindSettings() {
 
 const TAB_KEY = 'pz-home-tab';
 const tabOk = t => HOME_TABS.some(x => x[0] === t);
-const tabAlias = t => t === 'devices' ? 'settings' : t; // the Devices tab became Settings (PP-54); old links and a saved tab still land on it
-function hashTab() { if (/^#\/history\/(restore|backup)\/?$/.test(location.hash)) return 'settings'; if (/^#\/history\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)\/?$/); const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
-function storedTab() { try { const t = tabAlias(localStorage.getItem(TAB_KEY)); return tabOk(t) ? t : 'sessions'; } catch (e) { return 'sessions'; } }
+// The Devices tab became Settings (PP-54); the Sessions, Leagues and Polls tabs became Play (PP-57). Old links and a saved tab still land on the right tab.
+const tabAlias = t => t === 'devices' ? 'settings' : (t === 'sessions' || t === 'leagues' || t === 'polls') ? 'play' : t;
+function hashTab() { if (/^#\/history\/(restore|backup)\/?$/.test(location.hash)) return 'settings'; if (/^#\/history\/?$/.test(location.hash)) return 'history'; const m = location.hash.match(/^#\/home\/([a-z]+)(?:\/(session|poll|league))?\/?$/); if (m && m[2] && m[1] !== 'create') return null; const t = m && tabAlias(m[1]); return t && tabOk(t) ? t : null; } // PP-51: #/history and #/history/restore show the main screen on the History tab
+function storedTab() { try { let t = localStorage.getItem(TAB_KEY); try { t = JSON.parse(t); } catch (e) { } t = tabAlias(t); return tabOk(t) ? t : 'play'; } catch (e) { return 'play'; } }
 function homeTabsBarHTML() {
   return '<div class="hometabs" id="hometabs" role="tablist" aria-label="Main sections">' + HOME_TABS.map(([k, l]) => '<button type="button" role="tab" class="hometab" id="tab-' + k + '" data-tab="' + k + '" aria-controls="panel-' + k + '" aria-selected="false" tabindex="-1"><span class="htico">' + TAB_ICON[k] + '</span><span class="htlbl">' + l + '</span></button>').join('') + '</div>';
 }
 function homeTabsRest() {
   const hist = window.PLHistory ? window.PLHistory.homeHTML() : '';
-  const polls = pollsOn() ? window.PLPollUI.homeHTML(pollHelpers()) : '';
-  const leagues = leaguesOn() ? window.PLLeagueUI.homeHTML(leagueHelpers()) : '';
     const panel = (k, inner, empty) => '<div class="homepanel" data-panel="' + k + '" role="tabpanel" id="panel-' + k + '" aria-labelledby="tab-' + k + '" hidden>' + (inner || '<div class="card"><p class="muted">' + empty + '</p></div>') + '</div>';
-  return panel('leagues', leagues, 'Leagues are not available right now.') + panel('polls', polls, 'Polls are not available right now.') + panel('history', hist, 'Play History is not available right now.') + panel('settings', settingsHTML(), 'Settings are not available right now.') + homeTabsBarHTML();
+  return panel('history', hist, 'Play History is not available right now.') + panel('create', createHubHTML(), '') + panel('settings', settingsHTML(), 'Settings are not available right now.') + homeTabsBarHTML();
 }
 function applyHomeTab() {
   const fromHash = hashTab();
   const t = fromHash || storedTab();
   if (fromHash) { try { localStorage.setItem(TAB_KEY, fromHash); } catch (e) { } }
+  const lm = location.hash.match(/^#\/home\/(sessions|leagues|polls)\/?$/); if (lm) { try { history.replaceState(null, '', '#/home/play'); } catch (e) { } } // an old tab link shows as Play
+  const cm = location.hash.match(/^#\/home\/create\/(session|poll|league)\/?$/); if (cm) setCreateOpen(cm[1], false);
   document.querySelectorAll('.homepanel').forEach(pn => { pn.hidden = pn.dataset.panel !== t; });
   document.querySelectorAll('.hometab').forEach(b => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
   document.body.classList.add('hometabbed');
@@ -5125,23 +5241,18 @@ function homeTabKeyboard() {
 }
 if (REMOTE) homeTabKeyboard();
 function renderHome() {
-  const mine = LS.get('pz-mine', []);
   $('#sessname').textContent = '';
-  app.innerHTML = (REMOTE ? '<div class="homepanel" data-panel="sessions" role="tabpanel" id="panel-sessions" aria-labelledby="tab-sessions">' : '') + `<div class="card"><h1>🏓 Pickleball Zero</h1><p>Run a social round robin: fair sit-outs, rotating mixed partners, live scores from every phone, standings, bonus games and medal matches.</p>
-  <div class="row"><input id="newname" placeholder="Session name (e.g. Saturday Mixed)" class="grow" aria-label="Session name"><button class="btn" id="create">Create session</button></div>
-  <div class="row gametype" id="newgt"><b>Game type:</b><div class="seg" role="group" aria-label="Game type"><button type="button" data-newgt="doubles" aria-pressed="true">Doubles</button><button type="button" data-newgt="singles" aria-pressed="false">Singles</button></div><span class="small muted">Pick the format after creating.</span></div>
-  <p class="small muted">You'll get a private organizer link, a player link and a spectator link to share. No accounts.</p>
-  <div class="row"><button class="btn sec sm" id="demo">Try a demo session</button><label class="btn sec sm" for="csvfile">⬆ Import CSV</label><input id="csvfile" class="file-sr" type="file" accept=".csv,text/csv,text/plain" aria-label="Import CSV">${REMOTE ? '<button class="btn sec sm" id="joinsess" type="button" aria-expanded="false" aria-controls="joinbox">🔗 Join session</button>' : ''}</div>
-  ${REMOTE ? `<div id="joinbox" class="joinbox" hidden><p class="small muted">Paste a player, spectator or organizer link you got for a session. It opens here and is saved to this device's list.</p><div class="row"><input id="joinurl" class="grow" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste the session link" aria-label="Session link"><button class="btn sm" id="joingo" type="button">Open</button></div><p class="small err" id="joinerr" role="alert" hidden></p></div>` : ''}
-  <p class="small muted">Have results from an earlier session? Import the CSV — it opens as a new session.</p>
-  <p class="small muted" id="privacyline">Pickleball Zero uses no cookies or tracking. It saves your session and poll lists, settings, and the player name and skill ratings you use in your browser on this device (and, if you link devices or turn on a recovery code, an encrypted copy that only your devices and your code can read), and you can remove them anytime.</p></div>
-  ${homeListHTML()}${REMOTE ? '</div>' : ''}${REMOTE ? homeTabsRest() : ''}`;
+  // Multi-phone: Play (the grouped list and Join session), then History, Create, Settings and the tab bar.
+  // The one-device build keeps its single home card with the session list under it.
+  app.innerHTML = REMOTE
+    ? '<div class="homepanel" data-panel="play" role="tabpanel" id="panel-play" aria-labelledby="tab-play">' + homeListHTML() + playJoinHTML() + '</div>' + homeTabsRest()
+    : `<div class="card"><h1>🏓 Pickleball Zero</h1>${sessionCreateHTML()}${privacyHTML()}</div>${homeListHTML()}`;
   bindMineList();
   if (syncOn()) window.PLSync.bindHome();
   if (leaguesOn()) window.PLLeagueUI.bindHome(leagueHelpers());
   if (pollsOn()) window.PLPollUI.bindHome(pollHelpers());
-  if (REMOTE && mine.length) { refreshMineList(); refreshDetails(); }
-  if (REMOTE) { bindHomeTabs(); applyHomeTab(); bindSettings(); }
+  if (REMOTE && LS.get('pz-mine', []).length) { refreshMineList(); refreshDetails(); }
+  if (REMOTE) { bindHomeTabs(); bindCreateHub(); applyHomeTab(); bindSettings(); bindGoHome(); }
   if (REMOTE && window.PLHistory && window.PLHistory.bindHome) window.PLHistory.bindHome();
   bindJoinSession();
   $('#create').onclick = async () => { const raw = $('#newname').value; const name = (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(raw, 60) : raw.trim()) || 'Pickleball Zero'; try { const gb = app.querySelector('[data-newgt][aria-pressed=true]'); const gameType = gb ? gb.dataset.newgt : 'doubles'; const j = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name, gameType }) }); rememberSession(j.id, j.key, name); go(sl(j.id, 'admin', j.key)); } catch (e) { toast((e && e.message) || 'Could not create the session.', 5000); } };
@@ -5163,7 +5274,7 @@ function renderHome() {
 
 // ---------- LEAGUES (multi-phone only; the pages live in live/league.js)
 function leagueHelpers() {
-  return { app, $, esc, LS, toast, qrImg, medalIcon, api, rememberSession, HOME,
+  return { app, $, esc, LS, toast, qrImg, medalIcon, api, rememberSession, HOME, rerenderHomeList,
     cleanName: (v, n) => (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(v, n) : String(v || '').trim().slice(0, n)),
     copy: (t, org) => { const msg = org ? 'League organizer link copied. Anyone with it can change or delete this league. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'League organizer link (keep private):' : 'Copy this link:', t); }); },
     setHeader: name => { $('#sessname').textContent = name || ''; } };

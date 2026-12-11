@@ -251,7 +251,7 @@
       const rc = items['r:code'];
       if (rc && !opts.addOnly && window.PLHistory && window.PLHistory.followCode) {
         const now = histCode(), want = rc.d ? rc.d.c : null;
-        if (want !== now && (want || (meta().p || {})['r:code'])) { window.PLHistory.followCode(want); any = true; }
+        if (want !== now && (want || (meta().p || {})['r:code'])) { window.PLHistory.followCode(want, rc.d && rc.d.why); any = true; }
       }
     } finally { applying = false; }
     return any;
@@ -378,12 +378,19 @@
     const { gid, key } = await derive(s);
     // everything this device organizes now becomes the group's starting point
     const items = {}; for (const [k, x] of Object.entries(localItems())) items[k] = { t: x.at || at, d: strip(x) };
+    // PP-56: and so do its player items, recovery code and Play History (so its recovery code is the group's first).
+    // Claim times are stamped on j/a items only (r:code's d.c is the code itself, not a claims map).
+    for (const [k, d] of Object.entries(localPlayer(dev))) { const dd = JSON.parse(JSON.stringify(d)); if ((k[0] === 'j' || k[0] === 'a') && dd.c) for (const c of Object.values(dd.c)) c.t = at; items[k] = { t: at, d: dd }; }
+    const hs = window.PLHistory && window.PLHistory.load ? window.PLHistory.load() : null;
+    if (hs) { for (const [id, x] of Object.entries(hs.sessions || {})) if (x) items['h:' + id] = { t: x.updated || x.del || x.added || 1, d: x }; if (hs.names && Object.keys(hs.names).length) items['h:~names'] = { t: 1, d: hs.names }; }
     const devices = [{ id: dev, label, at, pub: keys.pub }];
-    await H.rpc('pl_sync_create', { p_gid: gid, p_blob: await seal(key, enc.encode(JSON.stringify(payload(items, devices)))), p_devices: 1 });
-    setMe({ s, dev, priv: keys.priv, pub: keys.pub, label, linkedAt: at });
-    setMeta({ items: Object.fromEntries(Object.entries(items).map(([k, v]) => [k, { t: v.t }])) });
+    let blob = await seal(key, enc.encode(JSON.stringify(payload(items, devices))));
+    if (blob.length > MAXBLOB) { for (const k of Object.keys(items)) if (k[0] === 'h') delete items[k]; blob = await seal(key, enc.encode(JSON.stringify(payload(items, devices)))); }
+    await H.rpc('pl_sync_create', { p_gid: gid, p_blob: blob, p_devices: 1 });
+    setMe({ s, dev, priv: keys.priv, pub: keys.pub, label, linkedAt: at, rc: histCode() });
+    setMeta({ items: Object.fromEntries(Object.entries(items).filter(([k]) => ORGK(k)).map(([k, v]) => [k, { t: v.t }])), p: snapshot() });
     status = { at: Date.now(), err: '', devices };
-    schedule(300); // the player's own items, history and recovery code go up with the first sync
+    schedule(300);
     return me();
   }
   // Makes a fresh one-time link (replacing any earlier unused one). Returns { url, expiresAt }.
@@ -436,7 +443,7 @@
       let rc2 = null;
       if (PH && PH.rotateCode && histCode()) {
         rc2 = await PH.rotateCode(s2);
-        if (rc2) items['r:code'] = { t: Date.now(), d: { c: rc2 } };
+        if (rc2) items['r:code'] = { t: Date.now(), d: { c: rc2, why: 'unlink' } };
       }
       const eph = await C.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']); const ephPub = await C.exportKey('jwk', eph.publicKey);
       const rekey = [];

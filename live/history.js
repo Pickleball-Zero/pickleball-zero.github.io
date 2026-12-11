@@ -814,7 +814,7 @@
   // ---------- Settings tab: the Backup and recovery card (recovery code, plus Export / Import of a Play History file)
   function settingsHTML() {
     return '<div class="card" id="sethist"><h2>\u{1F511} Backup and recovery</h2>' +
-      '<p class="small muted">' + (bkOn() ? 'Your recovery code keeps an encrypted copy of your Play History, profile, the sessions you joined (with the player you picked), your poll answers, your lists and your device link.' : 'Your Play History, profile, sign-ups and poll answers are saved only on this device (and your linked devices). Turn on the recovery code to get them back on a new or cleared device.') + '</p>' +
+      '<p class="small muted">' + (bkOn() ? 'Your recovery code keeps an encrypted copy of your Play History, profile, the sessions you joined (with the player you picked), your poll answers, your lists and your device link.' : 'Your Play History, profile, sign-ups and poll answers are saved only on this device' + (linkedNow() ? ' and your linked devices' : '') + '. Turn on the recovery code to get them back on a new or cleared device.') + '</p>' +
       bkCardHTML() +
       '<div class="bksec" id="histfilesec"><h3>Play History file</h3><p class="small muted">Export a file to keep a copy of your Play History or move it to another device, then Import it there (nothing is duplicated; the newest notes are kept).</p>' +
       '<div class="row"><button class="btn sec sm" id="histexp" type="button">\u2B07 Export</button><label class="btn sec sm" for="histfile">\u2B06 Import</label><input id="histfile" class="file-sr" type="file" accept=".json,application/json" aria-label="Import play history"></div></div></div>';
@@ -831,7 +831,7 @@
   // The small dialog on the History tab: backup status, and a way to the backup settings.
   function backupDialog() {
     const d = load(), n = pendingBackup(d), modal = H.$('#modal'); if (!modal) return;
-    const online = bkOn() ? 'Recovery code is on. ' + bkStatusText() : 'Recovery code is off. Your history is saved only on this device' + (linkedNow() ? ' and your linked devices.' : '.');
+    const online = bkOn() ? 'Recovery code is on. ' + bkStatusText().replace(/^On \u00b7 s/, 'S').replace(/([^.])$/, '$1.') : 'Recovery code is off. Your history is saved only on this device' + (linkedNow() ? ' and your linked devices.' : '.');
     const file = d.lastExport ? 'Last exported to a file: ' + ago(d.lastExport) + '.' : 'You have not exported a file yet.';
     const more = n ? ' ' + n + ' session' + (n === 1 ? '' : 's') + ' added since then.' : '';
     modal.hidden = false;
@@ -949,7 +949,7 @@
       '<p class="small err" id="hberr" role="alert" hidden></p></details>';
     if (!c) return '<div class="bksec" id="histbk"><h3>\u2601 Recovery code</h3><p class="small muted">Keeps an encrypted copy online and gives you one code to save. Only a device with the code can read the copy, not even the site owner.' + (lk ? ' Your linked devices share the same code.' : '') + '</p>' +
       '<div class="row"><button class="btn" id="hbon" type="button">Turn on recovery code</button></div>' + restore + '</div>';
-    const fresh = c.fresh ? '<div class="warnbox" id="hbfresh"><p><b>' + (c.changed ? 'Your recovery code changed' : 'Your recovery code') + '</b></p><p class="hbcode" id="hbfreshcode">' + H.esc(showCode(c.c)) + '</p><p class="small">' + (c.changed ? 'A device was unlinked, so the old code no longer works. Save this new code somewhere safe (a password manager or a note).' : 'Save this code somewhere safe (a password manager or a note). It brings everything back on a new or cleared device. Without it, nobody can open the copy.') + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button><button class="btn sm" id="hbsaved" type="button">I saved it</button></div></div>' : '';
+    const fresh = c.fresh ? '<div class="warnbox" id="hbfresh"><p><b>' + (c.changed === 'group' ? 'Your recovery code (shared with your linked devices)' : c.changed ? 'Your recovery code changed' : 'Your recovery code') + '</b></p><p class="hbcode" id="hbfreshcode">' + H.esc(showCode(c.c)) + '</p><p class="small">' + (c.changed === 'group' ? 'Your linked devices use this code, so this device does too. ' + (c.retired ? 'What was in this device\u2019s old copy was added to it, and the old code no longer works.' : 'A code you saved on this device before still opens the older copy, but that copy is no longer updated.') + ' Save this code somewhere safe.' : c.changed ? 'A device was unlinked, so the old code no longer works. Save this new code somewhere safe (a password manager or a note).' : 'Save this code somewhere safe (a password manager or a note). It brings everything back on a new or cleared device. Without it, nobody can open the copy.') + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button><button class="btn sm" id="hbsaved" type="button">I saved it</button></div></div>' : '';
     const btns = c.gone ? '<div class="row"><button class="btn sm" id="hbnew" type="button">Start a new copy</button><button class="btn sec sm" id="hbsync" type="button">Try again</button><button class="btn sec sm" id="hboff" type="button">Turn off</button></div>'
       : '<div class="row"><button class="btn sec sm" id="hbsync" type="button">Sync now</button>' + (lk ? '' : '<button class="btn sec sm" id="hboff" type="button">Turn off on this device</button>') + '<button class="btn bad sm" id="hbdel" type="button">Delete online copy</button></div>' +
         (c.fresh ? '' : '<details class="small" id="hbshow"><summary>Show my recovery code</summary><p class="hbcode" id="hbcodeshow">' + H.esc(showCode(c.c)) + '</p><div class="row"><button class="btn sec sm" id="hbcopy" type="button">Copy code</button></div>' + (H.qrImg ? H.qrImg(showCode(c.c), 150) : '') + '</details>');
@@ -1025,13 +1025,33 @@
   // ---------- PP-56: the recovery code shared by linked devices (PLSync keeps it in the encrypted group as r:code)
   function noteChange() { bkSchedule(); }
   // Another linked device turned the code on, changed it or deleted the copy.
-  function followCode(want) {
+  function followCode(want, why) {
     const c = cfg();
     if (!want) { if (c) H.LS.set(HK, null); }
-    else if (!c || c.c !== want) setCfg(Object.assign({ c: want, v: 0, at: 0 }, c && !c.gone ? { fresh: true, changed: true } : {}));
-    else return;
+    else if (!c || c.c !== want) {
+      setCfg(Object.assign({ c: want, v: 0, at: 0 }, c && !c.gone ? { fresh: true, changed: why === 'unlink' ? 'unlink' : 'group' } : {}));
+      if (c && !c.gone && why !== 'unlink') setTimeout(() => { retireOld(c.c); }, 0);
+    } else return;
     if (want) bkSchedule(800);
     setTimeout(() => { try { if (isRoute() || inTab()) render(); else refreshSettings(); } catch (e) { } }, 0);
+  }
+  // The shared code replaced a code this device had before linking: read the old copy one last time and add everything
+  // in it here, let the shared copy take it, and only then delete the old copy (nothing is lost, no stale copy is left).
+  // If any step fails, the old copy is left as it is (it still opens with its code, but is no longer updated).
+  async function retireOld(oldCode) {
+    try {
+      const { id, key } = await derive(oldCode);
+      let g; try { g = await H.rpc('pl_hist_get', { p_id: id }); } catch (e) { return; }
+      const remote = await unseal(key, g.blob);
+      const d = load(); const r = mergeAll(d, remote); if (r.added || r.merged) H.LS.set(K, d);
+      const S = PS(); if (S && remote.x && remote.x.items) { try { await S.restoreFrom({ v: 1, items: remote.x.items, link: null }, null); } catch (e) { return; } }
+      for (let i = 0; i < 20 && bkBusy; i++) await new Promise(res => setTimeout(res, 300));
+      await bkSync();
+      const c = cfg(); if (!c || c.c === oldCode || c.err || c.gone || !c.at) return;
+      await H.rpc('pl_hist_delete', { p_id: id });
+      const c2 = cfg(); if (c2) { c2.retired = true; setCfg(c2); }
+      setTimeout(() => { try { refreshSettings(); } catch (e) { } }, 0);
+    } catch (e) { }
   }
   // This device stopped syncing (or was unlinked): the shared code belongs to the group, so it is turned off here.
   function dropShared(code) { const c = cfg(); if (c && c.c === code) { H.LS.set(HK, null); setTimeout(() => { try { refreshSettings(); } catch (e) { } }, 0); return true; } return false; }
@@ -1045,7 +1065,7 @@
     catch (e) {
       if (!(e && e.status === 404)) { try { await H.rpc('pl_hist_delete', { p_id: id }); } catch (e2) { } throw new Error('Could not change your recovery code right now, so the device was not unlinked. Try again.'); }
     }
-    setCfg({ c: code, v: 1, at: Date.now(), fresh: true, changed: true });
+    setCfg({ c: code, v: 1, at: Date.now(), fresh: true, changed: 'unlink' });
     return code;
   }
   function init(h) {

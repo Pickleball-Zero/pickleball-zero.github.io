@@ -3239,6 +3239,7 @@ function setState(j) {
   pinScroll = true; render(); pinScroll = false;
   if (REMOTE && window.PLHistory && (route.view === 'player' || route.view === 'admin')) { const who = me(); if (who) try { window.PLHistory.record(S, who); } catch (e) { } }
   if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
+  cacheDetail(S.id, S);
 }
 // Self-registered players: the organizer's open device folds them into the upcoming round (same as adding them by hand).
 let absorbBusy = false, undoing = false, absorbHoldV = null;
@@ -4851,19 +4852,33 @@ function detOfState(id, st) {
   if (tok && meId) { const p = (st.players || []).find(x => x.id === meId && !x.removed); if (p) ans = E.rsvpOf(p) || 'none'; }
   return { at: Date.now(), loc: e.loc, gt: (st.settings || {}).gameType === 'singles' ? 'singles' : 'doubles', going: a.count, wait: a.wait.length, min: e.min, max: e.max, cancelled: e.cancelled, end: !!st.ended, ans };
 }
+// PP-58: whenever this phone loads or changes a session, its Play card details are refreshed too, so an ended session that was
+// reopened and edited (location, counts, name) shows the new details on the Play tab instead of the day-old saved copy.
+function cacheDetail(id, st) {
+  if (!REMOTE || !id || !st || st.id !== id || !window.PLEngine) return;
+  try {
+    const all = sdetAll(), d = detOfState(id, st), c = all[id];
+    if (c && ['loc', 'gt', 'going', 'wait', 'min', 'max', 'cancelled', 'end', 'ans'].every(k => c[k] === d[k])) return;
+    all[id] = d; LS.set(SDET, all);
+  } catch (e) { }
+}
+let detAgain = false;
 // This phone's answer counts only while it holds a claim for a player (token + player id); otherwise "Not signed up".
 const myAnswerOf = (id, d) => (d && d.ans && LS.get('pz-ptok-' + id, null) && LS.get('pz-me-' + id, '')) ? d.ans : 'none';
 let detBusy = false;
 async function refreshDetails() {
-  if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc || !window.PLEngine || detBusy) return;
+  if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc || !window.PLEngine) return;
+  if (detBusy) { detAgain = true; return; }
   const mine = LS.get('pz-mine', []), cache = sdetAll(), now = Date.now();
   // Sessions that ended are read once and reused for a day; the others at most every 15 seconds.
-  const need = mine.filter(s => { const c = cache[s.id]; return !s.gone && !(c && now - c.at < (c.end ? 86400000 : 15000)); }).slice(0, 30);
+  // PP-58: a saved copy that says the session ended while the list says it is open again (or the other way round) is stale.
+  const need = mine.filter(s => { const c = cache[s.id]; return !s.gone && !(c && !!s.ended === !!c.end && now - c.at < (c.end ? 86400000 : 15000)); }).slice(0, 30);
+  detAgain = false;
   if (!need.length) return;
   detBusy = true;
   const got = {}; let i = 0;
   const worker = async () => { while (i < need.length) { const s = need[i++]; try { const g = await window.PLRemote.rpc('pl_get_session', { p_id: s.id }); if (g && g.state) got[s.id] = detOfState(s.id, g.state); } catch (e) { } } };
-  try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { detBusy = false; }
+  try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { detBusy = false; if (detAgain) { detAgain = false; setTimeout(refreshDetails, 0); } }
   const ids = Object.keys(got); if (!ids.length) return;
   const keep = new Set(LS.get('pz-mine', []).map(x => x.id)), next = {}, old = sdetAll();
   Object.keys(old).forEach(k => { if (keep.has(k)) next[k] = old[k]; });
@@ -4914,8 +4929,10 @@ function bindMineList() {
     };
   });
 }
+let detStale = false;
 async function refreshMineList() {
   if (!REMOTE || !window.PLRemote || !window.PLRemote.rpc) return;
+  detStale = false;
   const mine = LS.get('pz-mine', []);
   const rowOf = id => app.querySelector('.minerow[data-sid="' + id + '"]');
   // Entries already known to be gone are not re-checked, so a stale list can't keep counting as bad links.
@@ -4933,6 +4950,17 @@ async function refreshMineList() {
     if (r.status === 'deleted') { forgetSession(r.id); if (el) el.remove(); continue; }
     if (r.status === 'missing') { it.gone = true; if (el) el.outerHTML = mineRow(it, 'gone'); continue; }
     if (r.status === 'ok') {
+      // PP-58: an ended session edited on another device (reopened, changed, ended again) can keep the same ended flag,
+      // so a change in its name, date or time, or in whether it has ended, drops this phone's saved card details.
+      {
+        const c = sdetAll()[r.id];
+        if (c) {
+          const endNow = 'date' in r ? !!r.ended : !!it.ended;
+          const renamed = !!(r.name && r.name !== it.name);
+          const moved = 'date' in r && ((r.date || null) !== (it.date || null) || (r.time || null) !== (it.time || null));
+          if (!!c.end !== endNow || ((c.end || endNow) && (renamed || moved))) { const all = sdetAll(); delete all[r.id]; LS.set(SDET, all); detStale = true; }
+        }
+      }
       if (r.name && r.name !== it.name) it.name = r.name;
       if ('date' in r) { it.date = r.date || null; it.time = r.time || null; it.ended = !!r.ended; it.started = !!r.started; it.metaOk = true; }
       if (el) el.outerHTML = mineRow(it, 'ok'); continue;
@@ -4942,6 +4970,7 @@ async function refreshMineList() {
   const fresh = LS.get('pz-mine', []);
   LS.set('pz-mine', fresh.map(x => { const u = l.find(y => y.id === x.id); if (!u) return x; const o = Object.assign({}, x, { name: u.name, gone: !!u.gone }); if (u.metaOk) { ['date', 'time'].forEach(k => { if (u[k]) o[k] = u[k]; else delete o[k]; }); o.ended = !!u.ended; o.started = !!u.started; } return o; }));
   rerenderHomeList();
+  if (detStale) { detStale = false; refreshDetails(); }
 }
 // The home list (PP-57: the Play tab). Needs your reply (polls this device has not answered), Current (in progress, highlighted),
 // Upcoming (sessions with a future date, then open polls you answered or organize), Leagues, Past (ended sessions, polls and

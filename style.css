@@ -17,7 +17,10 @@ h1{font-size:26px;margin:8px 0 12px}h2{font-size:21px;margin:18px 0 8px}h3{font-
 .btn.sec{background:transparent;color:var(--brand)}.btn.warn{background:var(--warn);border-color:var(--warn);color:#fff}.btn.bad{background:transparent;color:var(--bad);border-color:var(--bad)}
 .btn.sm{min-height:38px;padding:6px 12px;font-size:15px}.btn:disabled{opacity:.45;cursor:not-allowed}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1}
-.tabs{display:flex;gap:6px;overflow-x:auto;margin:4px 0 10px;padding-bottom:4px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;overflow-x:visible;margin:4px 0 10px;padding-bottom:4px}
+/* PP-60: organizer session tabs (and league tabs) never scroll sideways. Phones: a 3-column grid, 2 rows of 3 for the 6 session tabs. */
+@media (max-width:640px){.tabs[role="tablist"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;overflow-x:visible}
+.tabs[role="tablist"] button{width:100%;min-width:0;min-height:44px;padding:8px 4px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}}
 .tabs button{flex:0 0 auto;min-height:44px;padding:8px 14px;border-radius:22px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700}
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:10px;min-height:46px;padding:8px 10px;max-width:100%}

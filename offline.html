@@ -4931,7 +4931,7 @@ function bindMineList() {
   app.querySelectorAll('#playfilter .pfpill').forEach(b => {
     b.onclick = () => {
       const t = b.dataset.pftype;
-      playSel = !t ? [] : playSel.includes(t) ? playSel.filter(x => x !== t) : playSel.concat(t);
+      playSel = t || '';  // single-select: the tapped pill is the choice; All clears it
       rerenderHomeList();
     };
   });
@@ -5006,10 +5006,10 @@ async function refreshMineList() {
 // polls and leagues that are gone; folded by default). Quick filter pills (PP-59) show when more than one type is present. Empty groups are hidden; with nothing at all the Play tab shows a short note and a way to Create.
 // Sessions created from a poll this device answered appear here too, with a one-tap Join (see live/poll.js).
 const homeStates = {};
-// PP-59: quick filter pills (multi-select: tap several types to see them together; All clears the choice) and the Past group, collapsed
-// by default (the choice is kept for the browser session). playSel holds the selected type codes: s = sessions, p = polls, l = leagues.
+// PP-59: quick filter pills (single-select: one of All, Sessions, Polls, Leagues at a time) and the Past group, collapsed
+// by default (the choice is kept for the browser session). playSel holds the selected type code: '' = All, s = sessions, p = polls, l = leagues.
 const PLAY_TYPES = [['s', 'Sessions'], ['p', 'Polls'], ['l', 'Leagues']];
-let playSel = [], playPast = null;
+let playSel = '', playPast = null;
 try { const v = sessionStorage.getItem('pz-play-past'); playPast = v === '1' ? true : v === '0' ? false : null; } catch (e) { }
 function homeListHTML() {
   const mine = LS.get('pz-mine', []);
@@ -5027,10 +5027,9 @@ function homeListHTML() {
   // Which types does this device have at all? The pill bar only shows with two or more; a stale choice is dropped.
   const have = { s: items.length > 0, p: polls.length > 0, l: lgs.length > 0 };
   const avail = PLAY_TYPES.map(x => x[0]).filter(t => have[t]);
-  let sel = playSel.filter(t => avail.includes(t));
-  if (avail.length < 2 || sel.length >= avail.length) sel = [];
+  const sel = avail.length >= 2 && avail.includes(playSel) ? playSel : '';
   playSel = sel;
-  const on = x => !sel.length || sel.includes(x.t);
+  const on = x => !sel || x.t === sel;
   const cur = items.filter(x => x.b === 'current' && on(x)).sort((p, q) => (q.s.at || 0) - (p.s.at || 0));
   // Open Polls: polls this device answered or organizes, in their own group above Upcoming (they stay open long term, so they are not dated events).
   const openPolls = polls.filter(p => !p.needs && !p.past).map(wrap('p')).filter(on).sort(byAt);
@@ -5041,9 +5040,9 @@ function homeListHTML() {
   const reply = polls.filter(p => p.needs).map(wrap('p')).filter(on).sort(byAt);
   const leagues = lgs.filter(l => !l.past).map(wrap('l')).filter(on).sort(byAt);
   const sec = (id, cls, title, list, note) => list.length ? `<section class="homesec ${cls}" id="${id}"><h2>${title}</h2>${note || ''}${list.map(x => x.html()).join('')}</section>` : '';
-  const pills = avail.length > 1 ? `<div class="playfilter" id="playfilter" role="group" aria-label="Show on Play"><button type="button" class="pfpill" data-pfall aria-pressed="${!sel.length}">All</button>${PLAY_TYPES.filter(x => have[x[0]]).map(([t, n]) => `<button type="button" class="pfpill" data-pftype="${t}" aria-pressed="${sel.includes(t)}">${n}</button>`).join('')}</div>` : '';
+  const pills = avail.length > 1 ? `<div class="playfilter" id="playfilter" role="group" aria-label="Show on Play"><button type="button" class="pfpill" data-pfall aria-pressed="${!sel}">All</button>${PLAY_TYPES.filter(x => have[x[0]]).map(([t, n]) => `<button type="button" class="pfpill" data-pftype="${t}" aria-pressed="${sel === t}">${n}</button>`).join('')}</div>` : '';
   // Past stays folded until tapped; with a filter on and nothing else to show it opens by itself so the list is not empty.
-  const pastOpen = playPast != null ? playPast : (sel.length > 0 && !(reply.length || cur.length || openPolls.length || up.length || leagues.length));
+  const pastOpen = playPast != null ? playPast : (!!sel && !(reply.length || cur.length || openPolls.length || up.length || leagues.length));
   const past = prev.length ? `<section class="homesec homeprev card" id="home-previous"><h2><button type="button" class="homeprevbtn" id="home-previous-btn" aria-expanded="${pastOpen}" aria-controls="home-previous-list"><span>Past (${prev.length})</span><span class="chev" aria-hidden="true"></span></button></h2><div id="home-previous-list"${pastOpen ? '' : ' hidden'}>${prev.map(x => x.html()).join('')}</div></section>` : '';
   return `<div id="minelist">${pills}${sec('home-reply', 'homereply card', 'Needs your reply', reply, '<p class="small muted homesub">Mark the hours you are usually free so the organizer can pick a time.</p>')}${sec('home-current', 'homecur card', cur.length > 1 ? 'Current Sessions' : 'Current Session', cur)}${sec('home-polls', 'homepolls card', 'Open Polls', openPolls)}${sec('home-upcoming', 'card', 'Upcoming', up)}${sec('home-leagues', 'card', 'Leagues', leagues)}${past}
   <p class="small muted homenote">Your sessions, polls and leagues on this device. This list lives on this phone or computer. Removing an entry here does not delete it for anyone else.</p></div>`;

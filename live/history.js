@@ -43,13 +43,15 @@
     if (gf && typeof gf.paddle === 'string' && gf.paddle) o.paddle = gf.paddle.slice(0, 40);
     if (gf ? gf.rated : m.rated) o.rated = true;
     if (gf ? gf.tournament : m.tournament) o.tournament = true;
+    // PP-63: tournament level / bracket from this phone's own pick (or one saved on the game)
+    const lv = cleanLevel(gf && gf.level !== undefined ? gf.level : m.level); if (o.tournament && lv) o.level = lv;
     return o;
   }
   const ratedLabel = () => (window.PLGear && window.PLGear.RATED_LABEL) || '';
   function tagsHTML(g) {
     const t = [];
     if (g.rated && ratedLabel()) t.push('<span class="pill gtag" data-gtag="rated">' + H.esc(ratedLabel()) + '</span>');
-    if (g.tournament) t.push('<span class="pill gtag" data-gtag="tournament">Tournament</span>');
+    if (g.tournament) { const lv = cleanLevel(g.level); t.push('<span class="pill gtag" data-gtag="tournament">Tournament' + (lv ? ' \u00b7 ' + H.esc(lv) : '') + '</span>'); }
     if (g.paddle) t.push('<span class="small muted gpad" data-gtag="paddle">Paddle: ' + H.esc(g.paddle) + '</span>');
     return t.length ? '<span class="gtags">' + t.join(' ') + '</span>' : '';
   }
@@ -134,6 +136,14 @@
   // newest edit wins and a deleted one stays deleted. Older files and copies without pickup games are unaffected.
   const PNAME = 30, PTO = [11, 15, 21, 9, 7];
   const isPickup = s => !!(s && s.pickup && !s.del);
+  // PP-63: game title. A custom title (s.title) shows as typed; otherwise "Pickup game", or "Tournament game" when the
+  // game is marked as a Tournament match (also for older tournament games saved before titles existed).
+  const TITLE_MAX = 60;
+  const cleanLevel = v => window.PLGear && window.PLGear.cleanLevel ? window.PLGear.cleanLevel(v) : String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  const cleanTitle = v => String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+  const isDefaultTitle = t => /^(pickup|tournament) game$/i.test(t);
+  function customTitle(s) { const t = cleanTitle(s && s.title); return t && !isDefaultTitle(t) ? t : ''; }
+  function pickupTitle(s) { return customTitle(s) || ((s && s.games && s.games.g && s.games.g.tournament) ? 'Tournament game' : 'Pickup game'); }
   const cn = v => (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(v, PNAME) : String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, PNAME));
   function cleanPickup(s) {
     try {
@@ -147,6 +157,9 @@
       if (typeof og.paddle === 'string' && og.paddle.replace(/[<>]/g, '').trim()) og.paddle = og.paddle.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40); else delete og.paddle;
       if (og.rated === true) og.rated = true; else delete og.rated;
       if (og.tournament === true) og.tournament = true; else delete og.tournament;
+      const lv = cleanLevel(og.level); if (og.tournament && lv) og.level = lv; else delete og.level;
+      // PP-63: optional custom title (kept only when set; blank = "Pickup game", or "Tournament game" when marked)
+      const tt = cleanTitle(s.title); if (tt && !isDefaultTitle(tt)) o.title = tt; else delete o.title;
       if (og.note && typeof og.note === 'object') og.note = { t: String(og.note.t || '').slice(0, 1000), at: +og.note.at || 0 }; else og.note = null;
       Object.keys(o.games).forEach(k => { if (k !== 'g') delete o.games[k]; });
       o.w = g.won ? 1 : 0; o.l = g.won ? 0 : 1; o.note = null; o.ended = true;
@@ -170,7 +183,8 @@
     let kind = og ? (og.kind === 'singles' ? 'singles' : 'doubles') : 'doubles', w = null, typedMode = false, to = (og && og.to) || 11;
     const nameIn = (id, label, val) => '<label for="' + id + '"><b>' + label + '</b></label><div class="pkwrap"><input id="' + id + '" type="text" maxlength="40" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" placeholder="Pick or type a player" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="' + id + '-list" value="' + H.esc(val || '') + '"><div class="pklist" id="' + id + '-list" role="listbox" aria-label="' + label + ' choices" hidden></div></div>';
     H.app.innerHTML = '<div class="card" id="histform"><p><a href="' + (old ? '#/history/' + H.esc(editId) : '#/home/history') + '" class="small">\u2190 ' + (old ? 'Back' : 'Play History') + '</a></p><h1>' + (old ? 'Edit game' : 'Add a game') + '</h1>' +
-      '<p class="small muted">A game you played outside a session. Saved only on this device, tagged \u201CPickup game\u201D, and counted in your totals.</p>' +
+      '<p class="small muted">A game you played outside a session. Saved only on this device, listed as \u201CPickup game\u201D (or \u201CTournament game\u201D when marked as a tournament match), and counted in your totals.</p>' +
+      '<label for="pftitle"><b>Title</b> <span class="small muted">(optional)</span></label><input id="pftitle" type="text" maxlength="' + TITLE_MAX + '" autocomplete="off" value="' + H.esc(old ? customTitle(old) : '') + '" placeholder="' + (og && og.tournament ? 'Tournament game' : 'Pickup game') + '">' +
       '<label for="pfwhen"><b>Date and time</b></label><input id="pfwhen" type="datetime-local" value="' + H.esc(old ? old.date + 'T' + (old.time || '12:00') : nowLocal()) + '">' +
       '<div class="row" style="margin-top:12px"><b>Format</b><div class="seg" role="group" aria-label="Format"><button type="button" data-pfk="doubles" aria-pressed="' + (kind === 'doubles') + '">Doubles</button><button type="button" data-pfk="singles" aria-pressed="' + (kind === 'singles') + '">Singles</button></div></div>' +
       '<div id="pfpartner"' + (kind === 'singles' ? ' hidden' : '') + '>' + nameIn('pfp', 'Partner', og && og.partner[0]) + '</div>' +
@@ -181,7 +195,7 @@
       '<p id="pfconf" class="confirmline" aria-live="polite"></p>' +
       '<button type="button" class="btn sec sm typebtn" id="pftype" aria-expanded="false">\u2328 Type both scores</button>' +
       '<div id="pftyped" class="scorer" hidden><div class="side"><div class="nm">Our score</div><input id="pfs0" type="number" inputmode="numeric" min="0" max="99" aria-label="Our score"></div><div class="side"><div class="nm">Their score</div><input id="pfs1" type="number" inputmode="numeric" min="0" max="99" aria-label="Their score"></div></div>' +
-      ofgFormHTML(og ? ofgOf(og) : 'unsure') + (window.PLGear ? window.PLGear.fieldsHTML(og ? { paddle: og.paddle || '', rated: !!og.rated, tournament: !!og.tournament } : null) : '') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
+      ofgFormHTML(og ? ofgOf(og) : 'unsure') + (window.PLGear ? window.PLGear.fieldsHTML(og ? { paddle: og.paddle || '', rated: !!og.rated, tournament: !!og.tournament, level: og.level || '' } : null) : '') + '<label for="pfnote" style="display:block;margin-top:14px"><b>Notes</b> <span class="small muted">(optional)</span></label><textarea class="histnote" id="pfnote" rows="2" maxlength="1000" placeholder="Note (e.g. windy, worked on drops)" aria-label="Notes">' + H.esc((og && og.note && og.note.t) || '') + '</textarea>' +
       '<p class="small err" id="pferr" role="alert" hidden></p>' +
       '<div class="row" style="margin-top:12px"><button type="button" class="btn" id="pfsave">' + (old ? 'Save changes' : 'Save game') + '</button><a class="btn sec" href="' + (old ? '#/history/' + H.esc(editId) : '#/home/history') + '">Cancel</a>' + (old ? '<button type="button" class="btn bad sm" id="pfdel">Delete game</button>' : '') + '</div></div>';
     const $ = s => H.$(s), tsel = $('#pfto'), wsel = $('#pfwin'), lsel = $('#pfl'), conf = $('#pfconf'), typed = $('#pftyped'), tbtn = $('#pftype'), pick = $('#pfpick'), who = $('#pfwho'), i0 = $('#pfs0'), i1 = $('#pfs1'), err = $('#pferr');
@@ -203,6 +217,9 @@
     tsel.onchange = () => { fillWin(); fillLose(); update(); }; wsel.onchange = () => { fillLose(); update(); }; lsel.onchange = update;
     [i0, i1].forEach(i => { i.oninput = update; i.onfocus = () => i.select(); });
     tbtn.onclick = () => { const open = typed.hidden; typed.hidden = !open; tbtn.setAttribute('aria-expanded', String(open)); tbtn.textContent = open ? 'Use the quick picker' : '\u2328 Type both scores'; who.hidden = open; pick.hidden = open || w == null; update(); };
+    const ttEl = $('#pftitle'), trEl = $('#gftourn');
+    const phTitle = () => { if (ttEl) ttEl.placeholder = trEl && trEl.checked ? 'Tournament game' : 'Pickup game'; };
+    if (trEl) trEl.addEventListener('change', phTitle); phTitle();
     H.app.querySelectorAll('[data-pfk]').forEach(b => b.onclick = () => { kind = b.dataset.pfk; H.app.querySelectorAll('[data-pfk]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pfk === kind))); $('#pfpartner').hidden = $('#pfopp2').hidden = kind === 'singles'; $('#pfo1').closest('.pkwrap').previousElementSibling.querySelector('b').textContent = kind === 'singles' ? 'Opponent' : 'Opponent 1'; });
     // start values: from the saved game when editing (typed boxes when the picker can't show it)
     let startTyped = false;
@@ -228,10 +245,11 @@
       const won = sc.a > sc.b, id = old ? old.id : [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
       const ofgEl = $('#pfofg'), ofgV = ofgEl ? ofgEl.dataset.v : 'unsure', oldO = og && og.ofg;
       const g = { rid: 'p', rn: 0, round: 'Pickup game', court: '', kind: kind, partner: p ? [p] : [], opp: o2 ? [o1, o2] : [o1], score: sc.a + '\u2013' + sc.b, won, to: +tsel.value, medal: null, at: now, note };
-      const gfv = window.PLGear ? window.PLGear.readFields(H.app) : {}; if (gfv.paddle) g.paddle = gfv.paddle; if (gfv.rated) g.rated = true; if (gfv.tournament) g.tournament = true;
+      const gfv = window.PLGear ? window.PLGear.readFields(H.app) : {}; if (gfv.paddle) g.paddle = gfv.paddle; if (gfv.rated) g.rated = true; if (gfv.tournament) g.tournament = true; if (gfv.tournament && gfv.level) g.level = gfv.level;
       if (oldO && oldO.v === ofgV) g.ofg = oldO; else if (ofgV !== 'unsure' || oldO) g.ofg = { v: ofgV, at: now };
       const x = load();
       x.sessions[id] = { id, pickup: true, name: 'Pickup game', me: null, meName: '', date: wv.slice(0, 10), time: wv.slice(11), ended: true, w: won ? 1 : 0, l: won ? 0 : 1, place: null, of: null, added: old ? old.added : now, updated: now, note: null, games: { g } };
+      const ctitle = ttEl ? cleanTitle(ttEl.value) : ''; if (ctitle && !isDefaultTitle(ctitle)) x.sessions[id].title = ctitle;
       save(x); H.toast(old ? 'Game updated.' : 'Game saved.'); location.hash = '#/history/' + id;
     };
     bindOfg(); bindPickers(d); if (window.PLGear) window.PLGear.bindFields(H.app);
@@ -243,7 +261,7 @@
   }
   function renderPickup(s) {
     const g = s.games.g, side = g.kind === 'singles' ? 'vs ' + sideText(g.opp) : 'with ' + sideText(g.partner) + ' vs ' + sideText(g.opp);
-    H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1>Pickup game</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
+    H.app.innerHTML = '<div class="card" id="histpickup"><p><a href="#/home/history" class="small">\u2190 Play History</a></p><h1 id="pktitle">' + H.esc(pickupTitle(s)) + '</h1><p>' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + '</p>' +
       '<p>' + side + '</p><p><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> <b class="histscore">' + H.esc(g.score) + '</b></p>' + (tagsHTML(g) ? '<p id="pktags">' + tagsHTML(g) + '</p>' : '') +
       ofgHTML(s.id, 'g', g) + (g.note && g.note.t ? '<p class="small" id="pknote"><b>Notes:</b> ' + H.esc(g.note.t) + '</p>' : '') +
       '<div class="row"><a class="btn sec" id="pkedit" href="#/history/' + H.esc(s.id) + '/edit">Edit</a><button class="btn bad sm" id="pkdel" type="button">Delete game</button></div>' +
@@ -253,7 +271,7 @@
   }
   const rowHTML = s => {
     if (isPickup(s)) { const g = (s.games || {}).g || { partner: [], opp: [], score: '', won: false };
-      return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '" data-pickup="1"><span class="grow"><b>Pickup game</b> <span class="pill">Pickup</span>' + tagsHTML(g) + '<br><span class="small muted">' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + ' \u00b7 ' + (g.partner.length ? 'with ' + sideText(g.partner) + ' ' : '') + 'vs ' + sideText(g.opp) + '</span></span><span class="histwl"><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ' + H.esc(g.score) + '</span></a>'; }
+      return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '" data-pickup="1"><span class="grow"><b class="pktitle">' + H.esc(pickupTitle(s)) + '</b> <span class="pill">Pickup</span>' + tagsHTML(g) + '<br><span class="small muted">' + H.esc(fmtDay(s.date)) + (s.time ? ' \u00b7 ' + H.esc(fmtTime(s.time)) : '') + ' \u00b7 ' + (g.partner.length ? 'with ' + sideText(g.partner) + ' ' : '') + 'vs ' + sideText(g.opp) + '</span></span><span class="histwl"><span class="pill ' + (g.won ? 'win' : 'loss') + '">' + (g.won ? 'W' : 'L') + '</span> ' + H.esc(g.score) + '</span></a>'; }
     return '<a class="histrow" href="#/history/' + H.esc(s.id) + '" data-hid="' + H.esc(s.id) + '"><span class="grow"><b>' + H.esc(s.name || 'Session') + '</b><br><span class="small muted">' + H.esc(fmtDay(s.date)) + ' \u00b7 as ' + H.esc(s.meName || '') + '</span></span><span class="histwl">' + (s.w || 0) + '\u2013' + (s.l || 0) + '</span></a>';
   };
 

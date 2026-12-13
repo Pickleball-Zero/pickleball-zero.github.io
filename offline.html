@@ -616,6 +616,8 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .htico{position:relative}
 .udot-tab{position:absolute;top:-3px;right:-5px;width:8px;height:8px;pointer-events:none}
 #setunread label.tgl{min-height:44px}
+.pktitle,#pktitle{overflow-wrap:anywhere}
+.gflevel input{flex:1;min-width:9em;min-height:44px;font-size:16px;box-sizing:border-box}.gflevel[hidden]{display:none}
 
 </style>
 </head>
@@ -3512,14 +3514,21 @@ function gameFieldsHTML(v, o) {
     (!REMOTE ? '' : '<label class="gfpad" for="gfpaddle"><span>Paddle used</span><select id="gfpaddle" class="gfsel"><option value="">None / not set</option>' + list.map(x => '<option value="' + esc(x) + '"' + (x === pad ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' +
     (g.paddles.length ? '' : '<p class="small muted gfhint" id="gfhint">Add paddles to your bag in Settings, Your profile, to pick one here.</p>')) +
     '<label class="chk"><input type="checkbox" id="gfrated"' + (v.rated ? ' checked' : '') + '> ' + esc(RATED_LABEL) + '</label>' +
-    '<label class="chk"><input type="checkbox" id="gftourn"' + (v.tournament ? ' checked' : '') + '> Tournament match</label></fieldset>';
+    '<label class="chk"><input type="checkbox" id="gftourn"' + (v.tournament ? ' checked' : '') + '> Tournament match</label>' +
+    // PP-63: optional tournament level / bracket, shown only while Tournament match is checked
+    '<label class="gfpad gflevel" id="gflevelwrap" for="gflevel"' + (v.tournament ? '' : ' hidden') + '><span>Level / bracket <span class="small muted">(optional)</span></span><input id="gflevel" type="text" maxlength="' + LEVEL_MAX + '" autocomplete="off" placeholder="e.g. 3.5\u20134.0, 3.75\u20134.5, Open" value="' + esc(cleanLevel(v.level)) + '"></label></fieldset>';
 }
+const LEVEL_MAX = 30;
+function cleanLevel(v) { return String(v == null ? '' : v).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, LEVEL_MAX); }
 function bindGameFields(root) {
+  const tw = root.querySelector('#gflevelwrap'), tt = root.querySelector('#gftourn');
+  if (tw && tt) { const show = () => { tw.hidden = !tt.checked; }; tt.addEventListener('change', show); show(); }
   const chip = root.querySelector('#gfchip'), cb = root.querySelector('#gfrated'); if (!chip || !cb) return;
   const mark = () => chip.setAttribute('aria-pressed', String(cb.checked));
   chip.onclick = () => { cb.checked = true; mark(); }; cb.addEventListener('change', mark);
 }
-function readGameFields(root) { const p = root.querySelector('#gfpaddle'), r = root.querySelector('#gfrated'), t = root.querySelector('#gftourn'); return { paddle: p && p.value ? cleanPaddle(p.value) || null : null, rated: !!(r && r.checked), tournament: !!(t && t.checked) }; }
+function readGameFields(root) { const p = root.querySelector('#gfpaddle'), r = root.querySelector('#gfrated'), t = root.querySelector('#gftourn'), l = root.querySelector('#gflevel'); return { paddle: p && p.value ? cleanPaddle(p.value) || null : null, rated: !!(r && r.checked), tournament: !!(t && t.checked), level: t && t.checked && l ? cleanLevel(l.value) : '' }; }
+
 // What this phone picked for a session game (pz-gf, this device only): Play History picks it up when the game is recorded.
 const GF_KEY = 'pz-gf';
 const gfGet = (sid, mid) => { const m = LS.get(GF_KEY, null); return (m && m[sid + ':' + mid]) || null; };
@@ -3690,7 +3699,7 @@ function openMaxGames(pid) {
   };
   const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
-window.PLGear = { RATED_LABEL, ratedPlural, gear, saveGear, cleanPaddle, fieldsHTML: gameFieldsHTML, bindFields: bindGameFields, readFields: readGameFields, gfGet };
+window.PLGear = { RATED_LABEL, ratedPlural, gear, saveGear, cleanPaddle, cleanLevel, fieldsHTML: gameFieldsHTML, bindFields: bindGameFields, readFields: readGameFields, gfGet };
 window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS, usual: () => profile().av, usualSummary };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];

@@ -9,6 +9,8 @@ Social mixed-doubles and round-robin organizer: fair sit-outs, rotating partners
 
 Create a session on the multi-phone page, bookmark the organizer URL (`#/s/<id>/admin?key=…`), and share the player URL (`#/s/<id>`).
 
+**Organizer link hidden by default** (PP-64, multi-phone build): on the Share tab of a session or a league, the organizer link is not shown. The card shows "Organizer link hidden" with **Show organizer link** and **Copy**. Show reveals the link with a countdown ("Hides in 60s") and **Hide now**; it hides again by itself after 60 seconds, and right away when the organizer leaves the Share tab or the page, switches apps or browser tabs, or reloads. While hidden, the link is not in the page at all (not just blurred), and Copy still copies it. The red warning box stays visible the whole time. Polls never showed the organizer link (only a Copy organizer link button), so they are unchanged.
+
 ## Formats
 
 Pick a format on the board before round 1 (or in Settings). You can switch mid-session; only rounds that haven't started change.

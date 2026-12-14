@@ -97,7 +97,7 @@ async function refreshHome() {
 }
 
 // ---------- league page
-function stop() { clearInterval(pollT); pollT = null; L = null; R = null; lastSig = ''; pending = false; }
+function stop() { if (h && h.orgLink) h.orgLink.hide(); clearInterval(pollT); pollT = null; L = null; R = null; lastSig = ''; pending = false; }
 async function boot(helpers) {
   h = helpers; stop();
   R = match(); if (!R) return false;
@@ -149,6 +149,7 @@ function render() {
   let t = tabNow();
   const tabs = [['overall', 'Overall']].concat(weeks.map(w => ['w' + w.n, 'Week ' + w.n])).concat(R.admin ? [['manage', 'Manage'], ['share', 'Share']] : []);
   if (!tabs.some(([k]) => k === t)) t = 'overall';
+  if (h.orgLink) { if (t === 'share' && R.admin) h.orgLink.left('l:' + R.id); else h.orgLink.left(null); }
   const body = t === 'manage' ? manageHTML() : t === 'share' ? shareHTML() : t === 'overall' ? overallHTML() : weekHTML(weeks[+t.slice(1) - 1]);
   const sub = `${weeks.length} week${weeks.length === 1 ? '' : 's'} · official standings: <b>${L.view === 'tiers' ? 'Tiers' : 'Points'}</b>`;
   h.app.innerHTML = `<div class="card lghead"><h1 style="margin:0">🏆 ${h.esc(L.name)}</h1><p class="small muted" style="margin:4px 0 0">League · ${sub}${R.admin ? ' · <span class="pill role-organizer">Organizer</span>' : ''}</p></div>
@@ -205,7 +206,7 @@ function shareHTML() {
   return `<div class="card"><h2 style="margin-top:0">League link for players and fans</h2><p>Anyone with this link can follow the overall standings and every week. It can’t change anything.</p>
   <div class="sharegrid"><div class="sharebox spectators"><h3 class="sharebox-h">League</h3><div class="shareqr">${h.qrImg(sp, 0)}</div><div class="copyrow"><input readonly value="${h.esc(sp)}" aria-label="League link" id="lgspec"><button class="btn sm" data-lcopy="${h.esc(sp)}">Copy</button></div><button type="button" class="btn sec" id="lgsharebtn">Share league link…</button></div></div>
   <p class="small muted">To enter scores, players still use each week’s player link from that session.</p></div>
-  <div class="card"><h2 style="margin-top:0">League organizer link — keep private</h2><div class="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this league.</b><br>Only share it with people you trust.</div><p class="small muted">Bookmark it so you can manage the league later. Each week’s session keeps its own organizer link.</p><div class="copyrow"><input readonly value="${h.esc(ad)}" aria-label="League organizer link" id="lgorg"><button class="btn sm" data-lcopy="${h.esc(ad)}" data-lorg="1">Copy</button></div></div>`;
+  <div class="card"><h2 style="margin-top:0">League organizer link — keep private</h2><div class="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this league.</b><br>Only share it with people you trust.</div><p class="small muted">Bookmark it so you can manage the league later. Each week’s session keeps its own organizer link.</p>${h.orgLink ? h.orgLink.html('l:' + R.id, ad, 'League organizer link', () => { if (L && R && R.admin && tabNow() === 'share') render(); }) : ''}</div>`;
 }
 // ---------- Manage (organizer)
 function manageHTML() {
@@ -248,6 +249,7 @@ function bind() {
   h.app.querySelectorAll('[data-lview]').forEach(b => b.onclick = () => { if (b.dataset.lview !== L.view) save({ p_view: b.dataset.lview }, 'Official standings: ' + (b.dataset.lview === 'tiers' ? 'Tiers' : 'Points')); });
   const det = $('#lgother'); if (det) det.addEventListener('toggle', () => ss.set('pz-lother-' + R.id, det.open));
   h.app.querySelectorAll('[data-lcopy]').forEach(b => b.onclick = () => h.copy(b.dataset.lcopy, !!b.dataset.lorg, true));
+  if (h.orgLink && R.admin && $('#orglink')) h.orgLink.bind('l:' + R.id, absL(ll(R.id, R.key)), 'League organizer link', u => h.copy(u, true));
   const sb = $('#lgsharebtn'); if (sb) sb.onclick = async () => { const u = absL(ll(R.id)); if (navigator.share) { try { await navigator.share({ title: L.name, text: 'League standings on Pickleball Zero', url: u }); return; } catch (e) { } } h.copy(u); };
   h.app.querySelectorAll('[data-lremove]').forEach(b => b.onclick = async () => {
     if (!confirm('Remove this week from the league? The session itself is not deleted, and you can add it back later.')) return;

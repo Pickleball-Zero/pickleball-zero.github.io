@@ -607,3 +607,6 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 #setunread label.tgl{min-height:44px}
 .pktitle,#pktitle{overflow-wrap:anywhere}
 .gflevel input{flex:1;min-width:9em;min-height:44px;font-size:16px;box-sizing:border-box}.gflevel[hidden]{display:none}
+/* PP-64: organizer link hidden by default on the Share tab (session and league) */
+.orglink{margin:8px 0 0}.orgmask{display:flex;align-items:center;gap:10px;min-height:46px;padding:8px 12px;border:2px dashed var(--line);border-radius:10px;color:var(--muted);background:var(--bg);letter-spacing:2px;overflow:hidden;white-space:nowrap}
+.orgmask .orgmasktxt{letter-spacing:normal;font-size:15px}.orglink .orgacts{margin-top:10px;gap:8px}.orglink .orgacts .btn{min-height:44px;flex:1 1 auto}.orglink .copyrow .btn{min-height:44px}.orglink .orgcount{flex:1 1 auto;align-self:center;font-variant-numeric:tabular-nums}

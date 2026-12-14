@@ -1428,11 +1428,12 @@ document.addEventListener('toggle', e => {
 
 // ---------- ADMIN
 function renderAdmin() {
+  if (tab !== 'share') orgLinkLeft(null); else if (S) orgLinkLeft('s:' + S.id);
   const tabs = [['board', 'Board'], ['players', `Players (${S.players.filter(p => p.active && !p.removed).length})`], ['courts', `Courts (${S.courts.length})`], ['settings', 'Settings'], ['share', 'Share'], ['data', 'Data']];
   let h = `<div class="tabs noprint" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-tab="${k}">${l}</button>`).join('')}</div>`;
   h += ({ board: adminBoard, players: adminPlayers, courts: adminCourts, settings: adminSettings, share: adminShare, data: adminData }[tab] || adminBoard)();
   app.innerHTML = h;
-  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; LS.set('pz-tab', tab); render(); window.scrollTo(0, 0); });
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { if (b.dataset.tab !== 'share') orgLinkHide(false); tab = b.dataset.tab; LS.set('pz-tab', tab); render(); window.scrollTo(0, 0); });
   bindAdmin();
 }
 function checklist() {
@@ -1604,6 +1605,60 @@ function adminSettings() {
   ${SINGLES() ? '<p class="small muted" id="doublesonly">Mixed pairs, the leftover-court option and fixed teams are doubles-only, so they’re hidden while this session plays singles.</p>' : ''}
   <div class="row" style="margin-top:10px"><button class="btn" data-act="saveSettings">Save settings</button></div></div>`;
 }
+// ---------- PP-64: organizer links are hidden by default ----------
+// The organizer link (session or league Share tab) is not in the page until the organizer taps "Show organizer link".
+// While hidden, the link lives only in this closure (never in an attribute or in the page text); Copy still works from there.
+// A revealed link hides again by itself after 60 seconds, with "Hide now", when the organizer leaves the Share tab or the
+// page, when the page is hidden (switching apps or browser tabs), and when the page is restored from the back/forward cache.
+// The red warning box is separate and always shown.
+const ORGLINK_MS = 60000;
+const ORGLINK_HIDDEN = '<div class="orgmask" id="orgmask" aria-hidden="true"><span aria-hidden="true">••••••••••••</span><span class="orgmasktxt">Organizer link hidden</span></div>'
+      + '<div class="row orgacts"><button type="button" class="btn" id="orgshow">Show organizer link</button><button type="button" class="btn sec" id="orgcopy">Copy</button></div>';
+const ORGLINK = { key: null, url: '', label: '', until: 0, timer: null, tick: null, redraw: null };
+function orgLinkMs() { // test hook only: a shorter auto-hide (0.3 s to 10 min) from localStorage
+  try { const v = +localStorage.getItem('pz-orglink-ms'); if (v >= 300 && v <= 600000) return v; } catch (e) { }
+  return ORGLINK_MS;
+}
+function orgLinkShown(key) { return !!key && ORGLINK.key === key && Date.now() < ORGLINK.until; }
+function orgLinkStop() { clearTimeout(ORGLINK.timer); clearInterval(ORGLINK.tick); ORGLINK.timer = ORGLINK.tick = null; }
+function orgLinkHide(redraw) {
+  const was = ORGLINK.key; orgLinkStop();
+  ORGLINK.key = null; ORGLINK.url = ''; ORGLINK.until = 0;
+  // Take the link out of the page right away, even if the redraw below is postponed (for example while a field has focus).
+  const box = $('#orglink'); if (box && box.dataset.shown === '1') { box.dataset.shown = '0'; box.innerHTML = ORGLINK_HIDDEN; if (ORGLINK.shown) orgLinkBind(ORGLINK.shown.key, ORGLINK.shown.url, ORGLINK.shown.label, ORGLINK.shown.cp); }
+  if (was && redraw !== false && ORGLINK.redraw) { try { ORGLINK.redraw(); } catch (e) { } }
+}
+function orgLinkLeft(key) { if (ORGLINK.key && ORGLINK.key !== key) orgLinkHide(false); }
+function orgLinkSecs() { return Math.max(0, Math.ceil((ORGLINK.until - Date.now()) / 1000)); }
+function orgLinkHTML(key, url, label, redraw) {
+  ORGLINK.redraw = redraw;
+  if (ORGLINK.key === key && !orgLinkShown(key)) { orgLinkStop(); ORGLINK.key = null; ORGLINK.url = ''; ORGLINK.until = 0; }
+  const on = orgLinkShown(key);
+  if (on) { ORGLINK.url = url; ORGLINK.label = label; }
+  const body = on
+    ? '<div class="copyrow"><input readonly value="' + esc(url) + '" aria-label="' + esc(label) + '" id="orglinkval"><button type="button" class="btn sm" id="orgcopy">Copy</button></div>'
+      + '<div class="row orgacts"><span class="small muted orgcount" id="orgcount" role="timer">Hides in ' + orgLinkSecs() + 's</span><button type="button" class="btn sec" id="orghide">Hide now</button></div>'
+    : ORGLINK_HIDDEN;
+  return '<div class="orglink" id="orglink" data-shown="' + (on ? '1' : '0') + '">' + body + '</div>';
+}
+function orgLinkBind(key, url, label, cp) {
+  cp = cp || ((u) => copy(u, true));
+  const box = $('#orglink'); if (!box) return;
+  ORGLINK.shown = { key, url, label, cp };
+  const cpb = $('#orgcopy'); if (cpb) cpb.onclick = () => cp(url);
+  const sh = $('#orgshow'); if (sh) sh.onclick = () => {
+    orgLinkStop(); ORGLINK.key = key; ORGLINK.url = url; ORGLINK.label = label; ORGLINK.until = Date.now() + orgLinkMs();
+    ORGLINK.timer = setTimeout(() => orgLinkHide(true), Math.max(0, ORGLINK.until - Date.now()));
+    ORGLINK.tick = setInterval(() => { const c = $('#orgcount'); if (!orgLinkShown(key)) { orgLinkHide(true); return; } if (c) c.textContent = 'Hides in ' + orgLinkSecs() + 's'; }, 500);
+    if (ORGLINK.redraw) ORGLINK.redraw();
+    const hn = $('#orghide'); if (hn) { try { hn.focus({ preventScroll: true }); } catch (e) { hn.focus(); } }
+  };
+  const hd = $('#orghide'); if (hd) hd.onclick = () => { orgLinkHide(true); const s = $('#orgshow'); if (s) { try { s.focus({ preventScroll: true }); } catch (e) { s.focus(); } } };
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') orgLinkHide(true); });
+window.addEventListener('pagehide', () => orgLinkHide(true));
+window.addEventListener('pageshow', e => { if (e.persisted) orgLinkHide(true); });
+
 function adminShare() {
   if (LOCAL) return `<div class="card"><h2 style="margin-top:0">Offline mode</h2><p>This copy runs only on this device, so players can't open it on their phones or enter their own scores. You enter scores here. Show the <b>TV</b> view on a screen, the <b>Spectator</b> view for a read-only phone or tablet, or the <b>Player</b> view on this device.</p><div class="row"><a class="btn" href="#/tv">TV view</a><a class="btn sec" href="#/watch">Spectator view</a><a class="btn sec" href="#/player">Player view</a><a class="btn sec" href="#/admin">Organizer</a></div><p class="small muted">Tip: open TV or Spectator view in a second browser tab or on a tablet; it updates as you score.</p></div>`;
   const pl = playerLink(), sp = spectatorLink(), tv = abs(sl(S.id, 'tv')), ad = abs(sl(S.id, 'admin', KEY));
@@ -1619,7 +1674,7 @@ function adminShare() {
   <div class="row"><a class="btn sec" href="${esc(tv)}" target="_blank" rel="noopener">Open TV mode</a></div>
   <p class="small muted">Each player picks their name once on their phone; only that phone can then enter their scores. If the player link got out to the wrong people, make a new one: the old link and QR stop working, and players who already picked a name keep it once they open the new link.</p><div class="row"><button class="btn sec sm" id="regenpc">New player link…</button></div></div>
   <div class="card">${row('TV / big screen', tv)}</div>
-  <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${row('Organizer', ad, true)}</div>`;
+  <div class="card"><h2 style="margin-top:0">Organizer link — keep private</h2><div class="orgwarn" id="orgwarn" role="alert"><b>⚠ Anyone with this link can change or delete this entire session.</b><br>Only share it with people you trust. To invite players, send the player link above instead.</div><p class="small muted">Bookmark this link so you can manage the session later.</p>${orgLinkHTML('s:' + S.id, ad, 'Organizer', () => { if (S && route && route.view === 'admin' && tab === 'share') render(); })}</div>`;
 }
 function adminData() {
   const endBit = S.ended
@@ -1786,6 +1841,7 @@ function bindAdmin() {
   app.querySelectorAll('[data-unteam]').forEach(b => b.onclick = () => act({ type: 'unsetTeam', teamId: b.dataset.unteam }));
   app.querySelectorAll('[data-court]').forEach(b => b.onclick = () => { if (S.ended) return; const n = +b.dataset.court; const c = new Set(S.courts); c.has(n) ? c.delete(n) : c.add(n); applyCourts([...c]); });
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy(b.dataset.copy, !!b.dataset.orgcopy));
+  if (tab === 'share' && !LOCAL && KEY) orgLinkBind('s:' + S.id, abs(sl(S.id, 'admin', KEY)), 'Organizer');
   app.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const id = b.dataset.swap; act({ type: 'swap', roundId: id, a: $(`[data-swapa="${id}"]`).value, b: $(`[data-swapb="${id}"]`).value }); });
   const sb = $('#sharebtn'); if (sb) sb.onclick = sharePlayer;
   const ss = $('#sharespectator'); if (ss) ss.onclick = shareSpectator;
@@ -2641,6 +2697,7 @@ function renderHome() {
 function leagueHelpers() {
   return { app, $, esc, LS, toast, qrImg, medalIcon, api, rememberSession, HOME, rerenderHomeList,
     cleanName: (v, n) => (window.PLEngine && window.PLEngine.cleanName ? window.PLEngine.cleanName(v, n) : String(v || '').trim().slice(0, n)),
+    orgLink: { html: (key, url, label, redraw) => orgLinkHTML(key, url, label, redraw), bind: (key, url, label, cp) => orgLinkBind(key, url, label, cp), left: key => orgLinkLeft(key), hide: () => orgLinkHide(false) },
     copy: (t, org) => { const msg = org ? 'League organizer link copied. Anyone with it can change or delete this league. Share only with people you trust.' : 'Link copied'; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(msg, org ? 6000 : 2600)).catch(() => { prompt(org ? 'League organizer link (keep private):' : 'Copy this link:', t); }); },
     setHeader: name => { $('#sessname').textContent = name || ''; } };
 }
@@ -2700,7 +2757,7 @@ function bootLoad() {
   });
 }
 window.addEventListener('popstate', () => { if (route && route.view === 'home' && document.getElementById('hometabs')) applyHomeTab(); });
-if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
+if (LOCAL || REMOTE) window.addEventListener('hashchange', () => { orgLinkHide(false); document.body.classList.remove('tv', 'watch'); S = null; stopLive(); boot(); });
 // "Stay in sync" (multi-phone build only): organizer lists follow the organizer across linked devices.
 function syncOn() { return REMOTE && !!window.PLSync && !!(window.crypto && crypto.subtle); }
 if (syncOn()) window.PLSync.init({ app, $, esc, LS, toast, qrImg, abs, rpc: (fn, a) => window.PLRemote.rpc(fn, a),

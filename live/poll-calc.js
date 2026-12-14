@@ -74,6 +74,44 @@ function fitFor(slots, date, time, lenH) {
   return { state: have.length === hours.length ? 'whole' : have.length ? 'part' : 'none', hours: have, block: hours };
 }
 const DEFAULT_LEN = 2;
-const api = { DEFAULT_LEN, fitFor, H0, NH, DAYS, hourLabel, clockLabel, normMax, maxLabel, ratingLabel, ratingOf, blockHours, dayOfDate, minOfTime, freeAt, hoursText, whenText, copyText };
+
+// PP-65: attendance on a session created from a poll (organizer only; the answers come from pl_session_poll_admin).
+// Matching: a poll answer and a session player are the same person when their names match after Unicode normalizing (NFKC),
+// trimming, collapsing inner spaces and lowercasing. Joining from the poll copies the poll name exactly, so those always
+// match; a name typed differently ("Sam" vs "Sam K.") does not. Two answers with the same name count as one (the first).
+// "Free then" = the answer marks the grid hour the session starts in (day of the session date, hour of its start time).
+// With no start time, or a start before 8 AM or from 10 PM on (hours the poll does not ask), nobody can be called free or
+// not free, so everyone who answered and has not replied is listed under No response yet (known = false).
+const normName = s => String(s == null ? '' : s).normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+function startSlot(date, time) {
+  const day = dayOfDate(date), m = minOfTime(time); if (day == null || m == null) return null;
+  const hr = Math.floor(m / 60); if (hr < H0 || hr >= H0 + NH) return null;
+  return day * NH + (hr - H0);
+}
+// list = poll answers [{name, slots, max}]; players = session roster [{id, name, rsvp: going|wait|cant|none}] (removed left out).
+// Returns {slot, known, going:[{p, inPoll, wait}], cant:[{p, inPoll}], none:[{name, r, p, inPoll}], notFree:[{name, r}]}.
+function sessionAttendance(list, players, date, time) {
+  const slot = startSlot(date, time), known = slot != null;
+  const answers = new Map();
+  for (const r of list || []) { const k = normName(r.name); if (k && !answers.has(k)) answers.set(k, r); }
+  const going = [], cant = [], none = [], notFree = [], acted = new Set(), rosterNone = new Map();
+  for (const p of players || []) {
+    const k = normName(p.name), inPoll = answers.has(k);
+    if (p.rsvp === 'going' || p.rsvp === 'wait') { going.push({ p, inPoll, wait: p.rsvp === 'wait' }); acted.add(k); }
+    else if (p.rsvp === 'cant') { cant.push({ p, inPoll }); acted.add(k); }
+    else if (!rosterNone.has(k)) rosterNone.set(k, p);
+  }
+  for (const [k, r] of answers) {
+    if (acted.has(k)) continue;
+    const free = known && (r.slots || []).indexOf(slot) >= 0;
+    if (!known || free) none.push({ name: r.name, r, p: rosterNone.get(k) || null, inPoll: true }); else notFree.push({ name: r.name, r });
+  }
+  for (const [k, p] of rosterNone) if (!answers.has(k) && !acted.has(k)) none.push({ name: p.name, r: null, p, inPoll: false });
+  const by = (a, b) => String(a).localeCompare(String(b));
+  going.sort((a, b) => (a.wait - b.wait) || by(a.p.name, b.p.name)); cant.sort((a, b) => by(a.p.name, b.p.name));
+  none.sort((a, b) => by(a.name, b.name)); notFree.sort((a, b) => by(a.name, b.name));
+  return { slot, known, going, cant, none, notFree };
+}
+const api = { DEFAULT_LEN, fitFor, H0, NH, DAYS, hourLabel, clockLabel, normMax, maxLabel, ratingLabel, ratingOf, blockHours, dayOfDate, minOfTime, freeAt, hoursText, whenText, copyText, normName, startSlot, sessionAttendance };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PLPollCalc = api;
 })(typeof window !== 'undefined' ? window : globalThis);

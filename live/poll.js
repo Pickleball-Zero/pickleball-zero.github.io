@@ -156,7 +156,7 @@ function sessionRow(helpers, x) {
   // PP-53: same card as the sessions on this phone: details, and the answer badge ("Not signed up" until Join).
   const det = h.cardDetailHTML ? (ev || !x.ended ? h.cardDetailHTML(ev, { ended: !!x.ended, started: !!x.started }) : '') : evLine(x);
   const badge = h.ansBadgeHTML ? ' ' + h.ansBadgeHTML('none', !!x.ended) : '';
-  return `<div class="row minerow pollsessrow sesscard${(ev || {}).cancelled ? ' cancelledcard' : ''}${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-ans="none" data-fitstate="${f ? f.state : ''}"><span class="grow"><span class="sdl sdtitle">${h.unreadDot ? h.unreadDot(x.sid) : ''}<a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a></span><span class="sdl sdpills"><span class="pill ptype">Session</span> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${badge}${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}</span><span class="sdl small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) + (x.time ? '' : ' <span class="sdnone">· start time not set</span>') : ''}</span>${det}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
+  return `<div class="row minerow pollsessrow sesscard${(ev || {}).cancelled ? ' cancelledcard' : ''}${fitCls(f)}" data-sid="${h.esc(x.sid)}" data-role="invite" data-ans="none" data-fitstate="${f ? f.state : ''}"><span class="grow"><span class="sdl sdtitle">${h.unreadDot ? h.unreadDot(x.sid) : ''}<a class="mineopen" href="${h.sl(x.sid)}"><b>${h.esc(x.name || 'Session')}</b></a></span><span class="sdl sdpills"><span class="pill ptype">Session</span> <span class="pill">From ${h.esc(x.pollName || 'Untitled poll')}</span>${badge}${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}</span><span class="sdl small muted${when ? ' minedate' : ''}">${when ? '📅 ' + h.esc(when) + (x.time ? '' : ' <span class="sdnone">· start time not set</span>') : ''}</span>${det}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${canJoin ? `<button type="button" class="btn sm" data-pjoin="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Join</button><button type="button" class="btn sec sm" data-pcant="${h.esc(x.sid)}" data-poll="${h.esc(x.poll)}">Can’t make it</button>` : ''}<a class="btn sec sm" href="${h.sl(x.sid)}">Spectator view</a></span></div>`;
 }
 // Gender saved on this device (profile), sent with the poll Join so the new roster entry gets it. null = not set.
 const profileGender = () => { const pr = window.PLRating && window.PLRating.profile(); return (pr && (pr.g === 'M' || pr.g === 'F')) ? pr.g : null; };
@@ -168,7 +168,11 @@ function bindPollGender() {
     h.app.querySelectorAll('#pollgender [data-pgend]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.pgend === (profileGender() || ''))));
   });
 }
-async function join(pid, sid, btn) {
+// PP-65: status 'cant' answers Can't make it in the same step (the name is added, then marked Can't make it, so the organizer
+// sees the answer instead of no reply). If the name is already on the session (picked on another phone, or added by the
+// organizer), the session page opens and asks "Who are you?" with the same answer.
+async function join(pid, sid, btn, status) {
+  status = status === 'cant' ? 'cant' : 'going';
   const r0 = resp(pid); if (!r0 || !r0.token) { h.toast('Answer the poll on this device first.'); return; }
   if (busy) return; busy = true; if (btn) btn.disabled = true;
   try {
@@ -181,15 +185,25 @@ async function join(pid, sid, btn) {
     } catch (e) { }
     const x = h.LS.get('pz-pollsess', []).find(y => y.sid === sid) || {};
     h.rememberSession(sid, null, x.name || 'Session', 'player', j.pcode || null, { date: x.date, time: x.time, ended: x.ended, started: x.started });
-    let rs = null; if (j.pcode) { try { rs = await rpc('pl_session_rsvp', { p_id: sid, p_code: j.pcode, p_token: j.token, p_status: 'going' }); } catch (e) { } }
-    h.toast(rs && rs.rsvp === 'wait' ? 'You’re in as ' + j.name + '. The session is full, so you’re on the waitlist.' : 'You’re in as ' + j.name, rs && rs.rsvp === 'wait' ? 5000 : 3000);
+    let rs = null; if (j.pcode) { try { rs = await rpc('pl_session_rsvp', { p_id: sid, p_code: j.pcode, p_token: j.token, p_status: status }); } catch (e) { } }
+    if (status === 'cant') h.toast(rs && rs.rsvp === 'cant' ? 'Got it, ' + j.name + ': you can’t make it.' : 'You’re on the list as ' + j.name + '. Tap Can’t make it on the session page to finish.', 4500);
+    else h.toast(rs && rs.rsvp === 'wait' ? 'You’re in as ' + j.name + '. The session is full, so you’re on the waitlist.' : 'You’re in as ' + j.name, rs && rs.rsvp === 'wait' ? 5000 : 3000);
     h.go(j.pcode ? h.sl(sid, 'p/' + j.pcode) : h.sl(sid));
-  } catch (e) { h.toast((e && e.message) || 'Could not join.', 5000); }
+  } catch (e) {
+    const x = h.LS.get('pz-pollsess', []).find(y => y.sid === sid) || ((P && P.sessions) || []).find(y => y.sid === sid) || {};
+    const pc = x.pcode || h.LS.get('pz-pcode-' + sid, null);
+    if (e && e.status === 409 && /already on the list/i.test(e.message || '') && pc) {
+      try { sessionStorage.setItem('pz-pend-' + sid, status); } catch (er) { }
+      h.toast('Your name is already on this session. Pick it to finish.', 4500);
+      h.go(h.sl(sid, 'p/' + pc));
+    } else h.toast((e && e.message) || 'Could not join.', 5000);
+  }
   finally { busy = false; if (btn) btn.disabled = false; }
 }
 function bindRows(helpers) {
   h = helpers || h;
   h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(b.dataset.poll, b.dataset.pjoin, b); }; });
+  h.app.querySelectorAll('[data-pcant]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(b.dataset.poll, b.dataset.pcant, b, 'cant'); }; });
 }
 function bindHome(helpers) {
   h = helpers;
@@ -313,7 +327,8 @@ function sessCardHTML() {
   const upcoming = sess.filter(s => h.sessionBucket(s) !== 'previous').map((s, i) => [s, i]).sort((a, b) => (fr(a[0]) - fr(b[0])) || (a[1] - b[1])).map(x => x[0]);
   return `<div class="card" id="pollsess"><h2 style="margin-top:0">Sessions from this poll</h2>${upcoming.length ? upcoming.map(s => respSessRow(s)).join('') : '<p class="small muted">No sessions yet. When the organizer picks a time, it shows up here and on your home screen.</p>'}</div>`;
 }
-function bindSessRows() { h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; }); }
+function bindSessRows() { h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; });
+  h.app.querySelectorAll('[data-pcant]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pcant, b, 'cant'); }; }); }
 function renderResponder() {
   const j = P; const me = j.me;
   if (window.PLRating) window.PLRating.rpState('poll', window.PLRating.profile());
@@ -336,6 +351,7 @@ function renderResponder() {
   h.$('#pclear').onclick = () => { sel = new Set(); dirty = true; renderResponderKeepName(); };
   h.$('#psave').onclick = saveResponse;
   h.app.querySelectorAll('[data-pjoin]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pjoin, b); }; });
+  h.app.querySelectorAll('[data-pcant]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pcant, b, 'cant'); }; });
 }
 // PP-57: "Apply my usual times" marks the hours that fall in the player's Usual availability (Settings, Your profile).
 // Stored codes are day * 3 + block (day 0 = Sunday, as in the grid); blocks go by each hour's start: morning = before 12 PM,
@@ -379,7 +395,7 @@ function renderResponderKeepName() { const v = h.$('#pname') ? h.$('#pname').val
 function respSessRow(s) {
   const joined = !!h.LS.get('pz-ptok-' + s.sid, null);
   const pc = s.pcode || h.LS.get('pz-pcode-' + s.sid, null);
-  const open = joined && pc ? `<a class="btn sm" href="${h.sl(s.sid, 'p/' + pc)}">Open</a>` : (!s.ended && s.regOpen !== false && !((evFor(s) || {}).cancelled) ? `<button class="btn sm" data-pjoin="${h.esc(s.sid)}">Join</button>` : '');
+  const open = joined && pc ? `<a class="btn sm" href="${h.sl(s.sid, 'p/' + pc)}">Open</a>` : (!s.ended && s.regOpen !== false && !((evFor(s) || {}).cancelled) ? `<button class="btn sm" data-pjoin="${h.esc(s.sid)}">Join</button><button type="button" class="btn sec sm" data-pcant="${h.esc(s.sid)}">Can’t make it</button>` : '');
   const f = s.ended ? null : fitOf(R.id, s, P && P.me ? P.me.slots : null);
   return `<div class="row minerow${fitCls(f)}" data-psid="${h.esc(s.sid)}" data-fitstate="${f ? f.state : ''}"><span class="grow"><b>${h.esc(s.name)}</b>${f && f.state !== 'none' ? ' ' + fitBadge(f) : ''}<br><span class="small muted">${s.date ? '📅 ' + h.esc(h.fmtWhen(s.date, s.time)) : ''}</span>${evLine(s)}${f && f.state === 'none' ? fitBadge(f) : ''}</span><span class="mineacts">${open}<a class="btn sec sm" href="${h.sl(s.sid)}">Spectator view</a></span></div>`;
 }

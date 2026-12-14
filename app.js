@@ -142,7 +142,7 @@ function renderClaim() {
         <div class="ratingbox" id="regrating" style="margin-top:10px"><b>Your skill level</b> <span class="small muted">optional · NR = not rated · saved on this phone</span>${rpHTML('claim')}</div>
         <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="regjoin">Join as this name</button><button type="button" class="btn sec" id="regback">Back to the list</button></div></div>`
       : `<div class="row" style="margin-top:12px"><button type="button" class="btn" id="imnew">I'm new</button><span class="small muted grow">Not on the list? Add your name.</span></div>`);
-  app.innerHTML = `${PRESTART() ? evCardHTML() : cancelBannerHTML()}<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">${S.ended ? 'This session has ended. Pick your name to see your games' + (window.PLHistory ? ' and save them to your Play History' : '') + '.' : 'Pick your name to see your games and enter your scores.'} Each name can be picked on one phone only.</p>
+  app.innerHTML = `${PRESTART() ? evCardHTML(preRsvpHTML()) : cancelBannerHTML()}<div class="card claimcard" id="claimcard"><h1 style="margin-top:0">Who are you?</h1><p class="muted">${S.ended ? 'This session has ended. Pick your name to see your games' + (window.PLHistory ? ' and save them to your Play History' : '') + '.' : 'Pick your name to see your games and enter your scores.'} Each name can be picked on one phone only.</p>
   ${claimMode === 'new' && open ? '' : rdet}
   <div class="claimlist">${ps.map(btn).join('') || '<p class="muted">No players yet. This list updates by itself.</p>'}</div>
   ${reg}
@@ -157,6 +157,7 @@ function renderClaim() {
   rpBind(app, st => { const s = $('#claimrsum'); if (s) s.textContent = 'optional · ' + rpSummary(st); });
   const cd = $('#claimrating'); if (cd) cd.ontoggle = () => { claimRatingOpen = cd.open; };
   const jb = $('#regjoin'); if (jb) jb.onclick = () => registerName($('#regname').value);
+  pendingWho();
   const ri = $('#regname'); if (ri) ri.onkeydown = e => { if (e.key === 'Enter') registerName(ri.value); };
 }
 let claimMode = 'list', regG = '', regBusy = false, endClaim = false;
@@ -293,7 +294,7 @@ function setState(j) {
   if (REMOTE && (route.view === 'player' || route.view === 'admin') && Array.isArray(S.claimed)) { const who = me(); if (who && !S.claimed.includes(who)) dropClaim('The organizer released your name. Pick your name again.'); }
   pinScroll = true; render(); pinScroll = false;
   if (REMOTE && window.PLHistory && (route.view === 'player' || route.view === 'admin')) { const who = me(); if (who) try { window.PLHistory.record(S, who); } catch (e) { } }
-  if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); }
+  if (REMOTE) { maybeAbsorbRegistrations(); maybeAutoAdvance(); ensurePlayerCode(); loadSessPoll(); }
   cacheDetail(S.id, S);
 }
 // Self-registered players: the organizer's open device folds them into the upcoming round (same as adding them by hand).
@@ -990,7 +991,7 @@ function rsvpCardHTML(myId) {
     : r === 'wait' ? `<b>You’re on the waitlist (#${at.wait.indexOf(p) + 1}).</b> If someone drops out, you move up automatically.`
     : r === 'cant' ? '<b>You can’t make it.</b> Changed your mind? Tap Going.' : '<b>Are you going?</b>';
   const full = r !== 'going' && r !== 'wait' && at.max && at.count >= at.max ? '<p class="small muted" style="margin:6px 0 0">The session is full, so Going puts you on the waitlist.</p>' : '';
-  return `<div class="rsvpbox" id="rsvpbox"><p id="rsvpstate" data-rsvp-state="${r}" style="margin:0 0 8px">${msg}</p><div class="rsvpbtns" role="group" aria-label="Are you going?"><button type="button" class="btn${r === 'going' || r === 'wait' ? '' : ' sec'}" data-rsvp="going" aria-pressed="${r === 'going' || r === 'wait'}">Going</button><button type="button" class="btn${r === 'cant' ? '' : ' sec'}" data-rsvp="cant" aria-pressed="${r === 'cant'}">Can’t</button></div>${full}</div>`;
+  return `<div class="rsvpbox" id="rsvpbox"><p id="rsvpstate" data-rsvp-state="${r}" style="margin:0 0 8px">${msg}</p><div class="rsvpbtns" role="group" aria-label="Are you going?"><button type="button" class="btn${r === 'going' || r === 'wait' ? '' : ' sec'}" data-rsvp="going" aria-pressed="${r === 'going' || r === 'wait'}">Going</button><button type="button" class="btn${r === 'cant' ? '' : ' sec'}" data-rsvp="cant" aria-pressed="${r === 'cant'}">${fromPoll() ? 'Can’t make it' : 'Can’t'}</button></div>${full}</div>`;
 }
 let rsvpRpc = true, rsvpBusy = false; // rsvpRpc turns false once the server says it has no pl_session_rsvp (before migration 024)
 const noFn = e => !!(e && ((e.data && e.data.pgrst === 'PGRST202') || /could not find the function/i.test(e.message || '')));
@@ -1017,6 +1018,163 @@ async function rsvpAct(st) {
   } catch (e) { toast((e && e.message) || 'Could not save your answer.', 5000); if (e && e.status === 403) recheckClaim(); }
   finally { rsvpBusy = false; }
 }
+// ---------- POLL ATTENDANCE (PP-65): sessions created from a Find a time poll.
+// The session does not store its poll; the server finds it in the poll's own session list (migration 025). The player
+// link gets only the poll's id and title (pl_session_poll): it turns on "See the poll" and lets a phone that has not picked
+// a name answer Going or Can't make it first ("Who are you?" picker, then the answer is saved with pl_session_rsvp).
+// The organizer link also gets the poll answers (pl_session_poll_admin) for the "From the poll" card on the Players tab:
+// Going, Can't make it, No response yet and a greyed Answered the poll but not free then. Matching and the "free then"
+// rule are in PLPollCalc.sessionAttendance (poll-calc.js). Sessions not created from a poll are unchanged.
+let SPOLL = null, spBusy = false, spRpc = true, whoBusy = false, whoPollName = null;
+const sessPoll = () => (SPOLL && S && SPOLL.sid === S.id && SPOLL.poll) ? SPOLL : null;
+const fromPoll = () => !!(REMOTE && sessPoll());
+const normN = s => window.PLPollCalc && window.PLPollCalc.normName ? window.PLPollCalc.normName(s) : String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+async function loadSessPoll(force) {
+  if (!REMOTE || !S || !route || spBusy || !spRpc) return;
+  const admin = route.view === 'admin' && !!KEY, code = route.view === 'player' ? (route.pcode || null) : null;
+  if (!admin && !code) return;
+  if (!force && SPOLL && SPOLL.sid === S.id && SPOLL.admin === admin && Date.now() - SPOLL.at < (admin ? 20000 : 300000)) return;
+  spBusy = true; const id = S.id;
+  try {
+    const r = admin ? await window.PLRemote.rpc('pl_session_poll_admin', { p_id: id, p_key: KEY }) : await window.PLRemote.rpc('pl_session_poll', { p_id: id, p_code: code });
+    if (!S || S.id !== id) return;
+    const prev = SPOLL && SPOLL.sid === id ? SPOLL : null;
+    SPOLL = { sid: id, admin, at: Date.now(), poll: (r && r.poll) || null, name: (r && r.name) || '', list: admin && r && Array.isArray(r.list) ? r.list : null };
+    const sig = x => JSON.stringify(x ? [x.poll, x.name, x.list] : [null, '', null]);
+    if (sig(prev) !== sig(SPOLL)) render();
+  } catch (e) {
+    if (noFn(e)) spRpc = false; // the server does not have migration 025 yet: behave as before
+    else if (SPOLL && SPOLL.sid === id) SPOLL.at = Date.now();
+  } finally { spBusy = false; }
+}
+function seePollHTML() {
+  const sp = sessPoll(); if (!REMOTE || !sp || route.view === 'admin') return '';
+  return '<div class="row seepoll" id="seepollrow"><a class="btn sec" id="seepoll" href="#/p/' + esc(sp.poll) + '">See the poll</a><span class="small muted grow">Add or update the hours you’re usually free.</span></div>';
+}
+// Claim page (this phone has no name in the session yet): answer first, then pick a name.
+function preRsvpHTML() {
+  if (!fromPoll() || !PRESTART() || EVENT().cancelled) return '';
+  const at = ATT(), full = !!(at.max && at.count >= at.max);
+  return '<div class="rsvpbox" id="prersvp"><p style="margin:0 0 8px"><b>Are you going?</b> <span class="small muted">Tap your answer, then pick your name.</span></p><div class="rsvpbtns" role="group" aria-label="Are you going?"><button type="button" class="btn sec" data-prersvp="going">Going</button><button type="button" class="btn sec" data-prersvp="cant">Can’t make it</button></div>' + (full ? '<p class="small muted" style="margin:6px 0 0">The session is full, so Going puts you on the waitlist.</p>' : '') + '</div>' + seePollHTML();
+}
+// "Who are you?" picker for a phone not linked to a name (new phone, cleared browser data). It uses the same one-phone-
+// per-name claim as the claim page (pl_claim for a name on the list, pl_register for a new name; a name taken on another
+// phone shows as Taken and is refused). If this phone answered the poll, it offers that name (pl_poll_register, which
+// carries the game limit and ratings). The poll's other names are not listed, so players can't tell who hasn't replied.
+function whoHTML(status) {
+  const ps = S.players.filter(p => !p.removed).sort((a, b) => a.name.localeCompare(b.name));
+  const taken = new Set(S.claimed || []), sp = sessPoll();
+  const pn = whoPollName && sp && whoPollName.poll === sp.poll ? whoPollName.name : '', pk = pn ? normN(pn) : '';
+  const onList = !!pn && ps.some(p => normN(p.name) === pk), open = regOpen();
+  const btn = p => taken.has(p.id)
+    ? '<button type="button" class="claimbtn taken" data-whopick="' + p.id + '" disabled aria-disabled="true"><span class="cn">' + esc(p.name) + '</span><span class="pill">Taken</span></button>'
+    : '<button type="button" class="claimbtn' + (pk && normN(p.name) === pk ? ' whomine' : '') + '" data-whopick="' + p.id + '"><span class="cn">' + esc(p.name) + '</span>' + (pk && normN(p.name) === pk ? '<span class="pill">Your poll name</span>' : '') + '</button>';
+  const label = status === 'cant' ? 'Can’t make it' : 'Going';
+  return '<div class="sheet whosheet" role="dialog" aria-modal="true" aria-labelledby="whoh" id="whosheet" data-status="' + status + '"><h2 id="whoh" style="margin-top:0">Who are you?</h2>'
+    + '<p class="small muted">Pick your name and we save <b>' + label + '</b> for you. This phone isn’t linked to a name in this session yet (a new phone, or browser data was cleared). Each name can be picked on one phone only.</p>'
+    + (pn && !onList && open ? '<div class="rsvpbox" id="whopoll"><p style="margin:0 0 8px">You answered the poll as <b>' + esc(pn) + '</b>.</p><button type="button" class="btn" id="whopollgo">I’m ' + esc(pn) + '</button></div>' : '')
+    + '<div class="claimlist" id="wholist">' + (ps.map(btn).join('') || '<p class="small muted">Nobody has signed up yet.</p>') + '</div>'
+    + (open ? '<label for="whoname" style="display:block;margin-top:12px"><b>Not on the list? Type your name</b></label><input id="whoname" maxlength="30" autocomplete="nickname" autocapitalize="words" value="' + esc(LS.get('pz-last-name', '') || '') + '" placeholder="First name and last initial"><div class="row" style="margin-top:8px"><button type="button" class="btn grow" id="whonew">Continue as this name</button></div>'
+      : '<p class="small muted" id="whoclosed">Not on the list? Registration is closed. Ask the organizer to add you.</p>')
+    + '<div class="row" style="margin-top:12px"><button type="button" class="btn sec" id="whoclose">Cancel</button></div></div>';
+}
+function closeWho() { const m = $('#modal'); if (m && m.dataset.who) { m.hidden = true; m.innerHTML = ''; delete m.dataset.who; } }
+function paintWho(status) {
+  const m = $('#modal'); if (!m || m.dataset.who !== status || !S) return;
+  const v = $('#whoname') ? $('#whoname').value : null;
+  m.innerHTML = whoHTML(status); bindWho(status);
+  if (v != null && $('#whoname')) $('#whoname').value = v;
+}
+function openWhoPicker(status) {
+  if (!S || !route || !route.pcode || (status !== 'going' && status !== 'cant')) return;
+  const m = $('#modal'); m.hidden = false; m.dataset.who = status; paintWho(status);
+  const sp = sessPoll(), pr = sp && LS.get('pz-presp-' + sp.poll, null);
+  if (pr && pr.token && !(whoPollName && whoPollName.poll === sp.poll)) {
+    window.PLRemote.rpc('pl_get_poll', { p_id: sp.poll, p_token: pr.token }).then(j => { if (j && j.me && j.me.name) { whoPollName = { poll: sp.poll, name: j.me.name }; paintWho(status); } }).catch(() => { });
+  }
+}
+function bindWho(status) {
+  $('#whoclose').onclick = closeWho;
+  $('#modal').querySelectorAll('[data-whopick]:not([disabled])').forEach(b => b.onclick = () => whoClaim(b.dataset.whopick, status));
+  const nb = $('#whonew'); if (nb) nb.onclick = () => whoRegister($('#whoname').value, status);
+  const ni = $('#whoname'); if (ni) ni.onkeydown = e => { if (e.key === 'Enter') whoRegister(ni.value, status); };
+  const pg = $('#whopollgo'); if (pg) pg.onclick = () => whoPollJoin(status);
+}
+async function whoFinish(r, status, claimed) {
+  LS.set('pz-ptok-' + S.id, r.token); LS.set('pz-me-' + S.id, r.player); LS.set('pz-last-name', r.name);
+  endClaim = false; claimMode = 'list'; historyBackfill(r.player);
+  try { await pushMyRating('claim', r.token, r.name); } catch (e) { }
+  if (claimed) rememberGender(r.player);
+  closeWho();
+  let rs = null, err = null;
+  try { rs = await sendRsvp(status); } catch (e) { err = e; }
+  await load();
+  if (err) toast('You’re playing as ' + r.name + '. ' + ((err && err.message) || 'Could not save your answer.') + ' Try again below.', 6000);
+  else toast(status === 'cant' ? 'Got it, ' + r.name + ': you can’t make it.' : rs && rs.rsvp === 'wait' ? 'You’re in as ' + r.name + '. The session is full, so you’re on the waitlist.' : 'You’re going, ' + r.name, 4500);
+}
+async function whoClaim(pid, status) {
+  if (whoBusy) return;
+  if (!confirm('You’re ' + P(pid).name + '? This locks the name to this phone.')) return;
+  whoBusy = true;
+  try { const r = await window.PLRemote.rpc('pl_claim', { p_id: S.id, p_code: route.pcode, p_player_id: pid }); await whoFinish(r, status, true); }
+  catch (e) { toast(e.status === 409 ? 'Just taken, pick another.' : ((e && e.message) || 'Could not pick that name.'), 4500); await load(); paintWho(status); }
+  finally { whoBusy = false; }
+}
+async function whoRegister(raw, status) {
+  if (whoBusy) return;
+  const name = EN().cleanName(raw, EN().NAME_MAX.player);
+  if (name.length < 2) { toast('Type your name (at least 2 characters).', 4000); return; }
+  const same = S.players.find(p => !p.removed && normN(p.name) === normN(name));
+  if (same) { toast(same.name + ' is already on the list. ' + ((S.claimed || []).includes(same.id) ? 'It was picked on another phone: ask the organizer to release it, or add your last initial.' : 'Tap the name in the list.'), 6000); return; }
+  if (!confirm('Join as ' + name + '? This locks the name to this phone.')) return;
+  whoBusy = true;
+  try { const r = await window.PLRemote.rpc('pl_register', { p_id: S.id, p_code: route.pcode, p_name: name, p_g: profile().g || null }); await whoFinish(r, status, false); }
+  catch (e) { toast((e && e.message) || 'Could not add your name.', 5000); load(); }
+  finally { whoBusy = false; }
+}
+async function whoPollJoin(status) {
+  if (whoBusy) return;
+  const sp = sessPoll(), pr = sp && LS.get('pz-presp-' + sp.poll, null); if (!pr || !pr.token) return;
+  whoBusy = true;
+  try { const r = await window.PLRemote.rpc('pl_poll_register', { p_id: sp.poll, p_token: pr.token, p_sid: S.id, p_g: profile().g || null }); await whoFinish(r, status, false); }
+  catch (e) { toast((e && e.message) || 'Could not add your name.', 5000); load(); }
+  finally { whoBusy = false; }
+}
+// A poll card's Can't make it / Join found the name already on the list: the session page opens the picker for it.
+function pendingWho() {
+  if (!fromPoll() || !PRESTART() || EVENT().cancelled || $('#modal').dataset.who) return;
+  let st = null; try { st = sessionStorage.getItem('pz-pend-' + S.id); sessionStorage.removeItem('pz-pend-' + S.id); } catch (e) { }
+  if (st === 'going' || st === 'cant') openWhoPicker(st);
+}
+// Organizer: the "From the poll" card on the Players tab (organizer link only; the answers never reach a player link).
+function pollAttCard() {
+  const sp = sessPoll(), C = window.PLPollCalc;
+  if (!REMOTE || route.view !== 'admin' || !sp || !sp.list || S.ended || !C || !C.sessionAttendance) return '';
+  const E = EN(), roster = S.players.filter(p => !p.removed).map(p => ({ id: p.id, name: p.name, rsvp: E.rsvpOf(p) }));
+  const a = C.sessionAttendance(sp.list, roster, S.date, S.time);
+  const tag = inPoll => inPoll ? '' : ' <span class="pill notinpoll">Not in poll</span>';
+  const row = (k, name, extra) => '<div class="row pattrow" data-patt="' + k + '"><span class="grow">' + esc(name) + (extra || '') + '</span></div>';
+  const sec = (k, title, items, open, cls) => '<details class="attsec pattsec' + (cls ? ' ' + cls : '') + '" id="patt-' + k + '"' + (open ? ' open' : '') + '><summary><b>' + title + '</b> <span class="pill">' + items.length + '</span></summary>' + (items.join('') || '<p class="small muted">Nobody.</p>') + '</details>';
+  const going = a.going.map(x => row('going', x.p.name, (x.wait ? ' <span class="pill">Waitlist</span>' : '') + tag(x.inPoll)));
+  const cant = a.cant.map(x => row('cant', x.p.name, tag(x.inPoll)));
+  const none = a.none.map(x => row('none', x.name, (x.r && C.maxLabel(x.r.max) ? ' <span class="small muted">' + C.maxLabel(x.r.max) + '</span>' : '') + tag(x.inPoll)));
+  const nf = a.notFree.map(x => row('notfree', x.name));
+  const when = a.known ? C.DAYS[Math.floor(a.slot / C.NH)] + ' ' + C.hourLabel(C.H0 + a.slot % C.NH) : '';
+  const rule = a.known ? 'No response yet: answered the poll, marked ' + esc(when) + ' (the hour the session starts) and hasn’t said Going or Can’t make it.' : 'This session has no start time inside the poll’s hours (8 AM–10 PM), so everyone who answered and hasn’t replied is under No response yet.';
+  const nNot = a.going.filter(x => !x.inPoll).length, n = sp.list.length;
+  return '<div class="card" id="pollatt"><h2 style="margin-top:0">From the poll</h2><p class="small muted" style="margin-top:0"><b>' + esc(sp.name) + '</b> · ' + n + (n === 1 ? ' answer' : ' answers') + '. Only you see this card. Players see only who is going and who can’t make it.</p>'
+    + '<div class="row" style="margin-bottom:6px"><button type="button" class="btn sec" id="pollattcopy">Copy poll link</button><span class="small muted grow">Invite people who aren’t in the poll yet.</span></div>'
+    + sec('going', 'Going', going, true) + sec('cant', 'Can’t make it', cant, cant.length > 0) + sec('none', 'No response yet', none, true) + (a.known ? sec('notfree', 'Answered the poll but not free then', nf, nf.length > 0, 'pattmuted') : '')
+    + '<p class="small muted">' + rule + ' Names are matched ignoring capitals and extra spaces.' + (nNot ? ' Not in poll: going, but never answered the poll. Send them the poll link so they’re counted next time.' : '') + '</p></div>';
+}
+document.addEventListener('click', e => {
+  const t = e.target && e.target.closest ? e.target : null; if (!t) return;
+  const pr = t.closest('[data-prersvp]'); if (pr && app.contains(pr)) { openWhoPicker(pr.dataset.prersvp); return; }
+  if (t.closest('#pollattcopy')) {
+    const sp = sessPoll(); if (!sp) return; const u = abs('#/p/' + sp.poll);
+    (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => toast('Poll link copied. Send it to anyone who should answer the poll.', 4000)).catch(() => { prompt('Poll link:', u); });
+  }
+});
 // Organizer: the attendance summary on the Board, the lists on the Players tab, and the details on the Settings tab.
 function evWarnHTML(at) { return at.need > 0 ? `<div class="warnbox" id="evwarn">⚠ ${at.count} of ${at.min} going: this session needs ${at.need} more to be on. You decide whether to cancel.</div>` : ''; }
 function adminEventHTML() {
@@ -1187,7 +1345,7 @@ function renderPlayer() {
   const pre = PRESTART();
   app.innerHTML = `
   ${youreUpHTML(myId, c)}
-  ${pre ? evCardHTML(rsvpCardHTML(myId)) : cancelBannerHTML()}
+  ${pre ? evCardHTML(rsvpCardHTML(myId) + seePollHTML()) : cancelBannerHTML()}
   ${meCard(ps, myId)}
   ${mine}
   ${pre && REMOTE ? '' : selfCardHTML(myId)}
@@ -1195,7 +1353,7 @@ function renderPlayer() {
   ${c ? `<h2>Now playing · ${esc(roundLabel(c))} ${timerHTML(c)}</h2><div class="courts">${c.matches.map(m => courtCard(c, m, { me: myId, scorable: S.settings.allowPlayerScores, player: true })).join('')}</div>${sittingBox(c)}` : `<div class="card"><h2>Waiting to start</h2><p class="muted">The organizer hasn't started round 1 yet. This page updates by itself.</p></div>`}
   ${u ? (nextPending(u) ? `<h2>Up next · ${esc(roundLabel(u))}</h2><p class="muted">${NEXT_PENDING}</p>` : `<h2>Up next · ${esc(roundLabel(u))}</h2><div class="courts next-mini">${u.matches.map(m => courtCard(u, m, { me: myId })).join('')}</div>${sittingBox(u, 'Sitting next')}<p class="small muted">Up next can still change if people check in or out.</p>`) : ''}
   <h2>Standings</h2><div class="card">${standingsTable()}</div>
-  <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div><div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
+  <div class="card noprint"><h3>Share this page</h3><div class="row"><button class="btn sec" id="sharebtn">Share link</button><a class="btn sec" href="${vlink('tv')}">TV mode</a></div>${pre ? '' : seePollHTML()}<div style="margin-top:10px">${playerLink() ? qrImg(playerLink(), 170) : ''}</div></div>`;
   const msel = $('#mesel'); if (msel) msel.onchange = e => { LS.set('pz-me-' + route.id, e.target.value); render(); };
     const swb = $('#switchme'); if (swb) swb.onclick = switchName; bindMyRating(); bindEvCard();
   $('#sharebtn').onclick = sharePlayer;
@@ -1534,7 +1692,7 @@ function adminPlayers() {
   const cnt = g => ps.filter(p => p.active && p.g === g).length;
   const regCard = !REMOTE ? '' : `<div class="card" id="regsetting"><div class="row"><h2 class="grow" style="margin:0">Registration</h2><div class="seg" role="group" aria-label="Self-registration">${[[true, 'Open'], [false, 'Closed']].map(([v, l]) => `<button type="button" data-regopen="${v}" aria-pressed="${(S.settings.regOpen !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.regOpen !== false ? 'Open: people with the player link can tap “I’m new” to add their own name. They join the player pool for the next round.' : 'Closed: nobody can add a new name from the player link. People can still pick unclaimed names on the list.'} <span class="vchk" aria-hidden="true">✓</span> = claimed on a phone or self-registered.</p></div>`;
   const selfSet = !REMOTE ? '' : `<div class="card" id="selfsetting"><div class="row"><h2 class="grow" style="margin:0">Check in from phones</h2><div class="seg" role="group" aria-label="Players check in and out from their phone">${[[true, 'On'], [false, 'Off']].map(([v, l]) => `<button type="button" data-selfcheck="${v}" aria-pressed="${(S.settings.selfCheck !== false) === v}">${l}</button>`).join('')}</div></div><p class="small muted" style="margin-bottom:0">${S.settings.selfCheck !== false ? 'On: players can check themselves in and out on their own player page, and tap “Leaving after this round” if they have to go early. You see a note on the board.' : 'Off: only you can check players in and out.'}</p></div>`;
-  let h = attendanceCard() + regCard + selfSet + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
+  let h = attendanceCard() + pollAttCard() + regCard + selfSet + `<div class="card"><h2 style="margin-top:0">Add players</h2><p class="small muted">One per line. Add <b>, M</b> or <b>, F</b> after a name for mixed pairing (e.g. <i>Sam, F</i>).</p><textarea data-keep="bulk" id="bulk" placeholder="Alex, M&#10;Jordan, F&#10;Casey"></textarea><div class="row" style="margin-top:8px"><button class="btn" data-act="bulkAdd">Add players</button></div></div>`;
   const claimed = new Set(REMOTE ? (S.claimed || []) : []);
   const nClaimed = ps.filter(p => claimed.has(p.id)).length;
   h += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Roster</h2><span class="pill">${ps.filter(p => p.active).length} in · ${cnt('M')} M · ${cnt('F')} F</span>${REMOTE ? `<span class="pill" id="claimcount">📱 ${nClaimed}/${ps.length} claimed</span>` : ''}</div><div class="row" style="margin:8px 0"><button class="btn sec sm" data-act="allIn">Check all in</button><button class="btn sec sm" data-act="allOut">Check all out</button></div>

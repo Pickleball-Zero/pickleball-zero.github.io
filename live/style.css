@@ -610,3 +610,9 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 /* PP-64: organizer link hidden by default on the Share tab (session and league) */
 .orglink{margin:8px 0 0}.orgmask{display:flex;align-items:center;gap:10px;min-height:46px;padding:8px 12px;border:2px dashed var(--line);border-radius:10px;color:var(--muted);background:var(--bg);letter-spacing:2px;overflow:hidden;white-space:nowrap}
 .orgmask .orgmasktxt{letter-spacing:normal;font-size:15px}.orglink .orgacts{margin-top:10px;gap:8px}.orglink .orgacts .btn{min-height:44px;flex:1 1 auto}.orglink .copyrow .btn{min-height:44px}.orglink .orgcount{flex:1 1 auto;align-self:center;font-variant-numeric:tabular-nums}
+/* PP-65: poll attendance (See the poll, the "Who are you?" picker, the organizer's From the poll card) */
+.seepoll{margin-top:10px;gap:8px;flex-wrap:wrap}.seepoll .btn{min-height:46px}.seepoll .small{min-width:10em}
+.pill.notinpoll{background:var(--warnbg);color:var(--warn);border:1px solid var(--warn);font-size:12px;margin-left:6px;vertical-align:middle}
+.pattrow{padding:6px 0;overflow-wrap:anywhere}.pattsec.pattmuted .pattrow{color:var(--muted)}.pattsec.pattmuted summary b{color:var(--muted)}
+.whosheet #whoname{width:100%;box-sizing:border-box}.whosheet .claimbtn{min-height:48px}.claimbtn.whomine{border-color:var(--brand)}.whosheet #whopoll .btn{width:100%}
+.pollsessrow .mineacts{flex-wrap:wrap}

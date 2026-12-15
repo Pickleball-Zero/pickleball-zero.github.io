@@ -133,11 +133,11 @@
   const devId = () => { const m = me(); return (m && m.dev) || 'copy'; };
   const claimOf = {
     j: id => { const tok = H.LS.get('pz-ptok-' + id, null); if (!tok) return null; const o = { tok, me: H.LS.get('pz-me-' + id, null) }; const pc = H.LS.get('pz-pcode-' + id, null); if (pc) o.pcode = pc; return o; },
-    a: id => { const r = H.LS.get('pz-presp-' + id, null); if (!r || !r.token) return null; const o = { rid: r.rid || null, token: r.token }; if (Array.isArray(r.slots)) o.slots = r.slots; return o; }
+    a: id => { const r = H.LS.get('pz-presp-' + id, null); if (!r || !r.token) return null; const o = { rid: r.rid || null, token: r.token }; if (Array.isArray(r.slots)) o.slots = r.slots; if (Array.isArray(r.hours)) o.hours = r.hours; return o; }
   };
   const setClaim = {
     j: (id, c) => { H.LS.set('pz-ptok-' + id, c.tok); if (c.me != null) H.LS.set('pz-me-' + id, c.me); if (c.pcode) H.LS.set('pz-pcode-' + id, c.pcode); },
-    a: (id, c) => { const o = { rid: c.rid || null, token: c.token }; if (Array.isArray(c.slots)) o.slots = c.slots; H.LS.set('pz-presp-' + id, o); }
+    a: (id, c) => { const o = { rid: c.rid || null, token: c.token }; if (Array.isArray(c.slots)) o.slots = c.slots; if (Array.isArray(c.hours) && c.hours.length === 2) o.hours = c.hours; H.LS.set('pz-presp-' + id, o); }
   };
   const histCode = () => { const c = H.LS.get('pz-hist-sync', null); return c && typeof c.c === 'string' && /^[0-9A-HJKMNP-TV-Z]{24}$/.test(c.c) ? c.c : null; };
   // This device's own view of its player items (claims only under this device's id).

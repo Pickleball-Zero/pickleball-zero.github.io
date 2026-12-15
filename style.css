@@ -616,3 +616,19 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .pattrow{padding:6px 0;overflow-wrap:anywhere}.pattsec.pattmuted .pattrow{color:var(--muted)}.pattsec.pattmuted summary b{color:var(--muted)}
 .whosheet #whoname{width:100%;box-sizing:border-box}.whosheet .claimbtn{min-height:48px}.claimbtn.whomine{border-color:var(--brand)}.whosheet #whopoll .btn{width:100%}
 .pollsessrow .mineacts{flex-wrap:wrap}
+
+/* PP-66: poll hours on the create form, the save-as-usual offer, half-filled availability blocks */
+.phours{margin:10px 0 0;border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.phours>summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none;font-size:15px}
+.phours>summary::-webkit-details-marker{display:none}
+.phours .phourschg{color:var(--brand);font-weight:700;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+.phours[open] .phourschg{text-decoration:none}
+.phours .phoursrow{gap:10px;flex-wrap:wrap}.phours .phoursrow label{min-width:120px}
+.phours select{min-height:44px;width:100%}
+.phours p,.phours .warnbox{margin:6px 0 10px}
+.pask{margin-top:12px;padding:12px;border:2px solid var(--brand);border-radius:12px;background:var(--card)}
+.pask p{margin:0 0 6px}.pask #paskh:focus{outline:none}
+.pask .row{gap:10px}.pask .btn{min-height:44px;flex:1}
+.avc[aria-pressed=mixed]{background:linear-gradient(135deg,var(--brand) 0 50%,var(--card) 50% 100%);border-color:var(--brand)}
+.avkey{display:inline-block;width:18px;height:18px;vertical-align:-4px;border:2px solid var(--brand);border-radius:5px;background:linear-gradient(135deg,var(--brand) 0 50%,var(--card) 50% 100%)}
+.avpartnote{margin:8px 0 0}

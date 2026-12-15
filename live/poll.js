@@ -1,5 +1,6 @@
 // "Find a time" polls (multi-phone only). #/p/<id> is the responder page, #/p/<id>/admin?key=… is the poll organizer.
-// Responders mark the hours they are usually free (Sunday–Saturday, 8 AM–10 PM). The organizer sees a heatmap, picks a
+// Responders mark the hours they are usually free (Sunday–Saturday, 8 AM–10 PM unless the organizer picked other hours when
+// creating the poll, PP-66). The organizer sees a heatmap, picks a
 // date and start time, and creates a normal session; every device that answered then sees that session on its home list
 // and can join it with one tap (the server registers the name this device answered with). Invite-only: there is no list of
 // polls anywhere; a poll opens only from its link or from this device's own list. The site never sends texts: the
@@ -12,11 +13,16 @@
 const ID = '[a-f0-9]{32}';
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const H0 = 8, NH = 14; // hours 8 AM … 9 PM start (last slot ends 10 PM); slot = day * 14 + (hour - 8)
+// The open poll's hours (PP-66): H0 = first hour, NH = number of hours; slot = day * NH + (hour - H0). 8 and 14 (8 AM-10 PM)
+// for every poll without its own hours. Set by useP whenever a poll is loaded, reset by stop.
+let H0 = 8, NH = 14;
+const RG = () => ({ h0: H0, h1: H0 + NH });
 const rpc = (fn, args) => window.PLRemote.rpc(fn, args);
 let psGT = 'doubles', h = null, P = null, R = null, pollT = null, lastSig = '', dirty = false, sel = new Set(), busy = false, lastInvite = null;
 // maxSel: this responder's game limit (null = Any). fsel: the organizer's open "Who's free" panel {day, start (minutes), len (hours), src, date}.
 let maxSel = null, fsel = null;
+// askUsual: the "Save these hours as your usual availability?" offer after sending an answer ({id, slots, rg}) or null.
+let askUsual = null;
 const C = () => window.PLPollCalc;
 
 function match() {
@@ -46,6 +52,7 @@ function remember(id, key, name, role) {
   const nextRole = (rank[role] || 0) > (rank[prevRole] || 0) ? role : (prevRole || role);
   const nextKey = nextRole === 'organizer' ? (key || (prev && prev.key) || null) : null;
   const entry = { id, name: name || (prev && prev.name) || 'Poll', role: nextRole, key: nextKey, at: Date.now() };
+  if (prev && Array.isArray(prev.hours)) entry.hours = prev.hours;
   h.LS.set('pz-polls', [entry].concat(l.filter(x => x.id !== id)).slice(0, 30));
   if (nextKey) h.LS.set('pz-pkey-' + id, nextKey);
 }
@@ -55,14 +62,25 @@ function forget(id) {
   try { localStorage.removeItem('pz-pkey-' + id); localStorage.removeItem('pz-presp-' + id); } catch (e) { }
 }
 const resp = id => h.LS.get('pz-presp-' + id, null);
+// PP-66: a poll's hours are kept on its pz-polls entry (from the poll itself or pl_poll_status) and with this device's answer,
+// so session cards can tell where a slot falls without loading the poll. Missing = 8 AM-10 PM.
+function setHours(id, hours) {
+  if (!Array.isArray(hours)) return; const l = h.LS.get('pz-polls', []), it = l.find(x => x.id === id);
+  if (it && JSON.stringify(it.hours) !== JSON.stringify(hours)) { it.hours = hours.slice(); h.LS.set('pz-polls', l); }
+}
+const rangeFor = id => { const it = h.LS.get('pz-polls', []).find(x => x.id === id); return (it && it.hours) || (resp(id) || {}).hours || null; };
+function useP(j) { P = j; const g = C().rangeOf(j); H0 = g.h0; NH = g.nh; if (j && j.id && Array.isArray(j.hours)) setHours(j.id, j.hours); }
 // This device's own answer hours are kept with its token (pz-presp-<id>.slots) so session cards can show "You're free then".
-function saveMySlots(id, slots) { const r = resp(id); if (r && r.token) h.LS.set('pz-presp-' + id, Object.assign({}, r, { slots: (slots || []).slice() })); }
+function saveMySlots(id, slots) { const r = resp(id); if (r && r.token) h.LS.set('pz-presp-' + id, Object.assign({}, r, { slots: (slots || []).slice() }, P && P.id === id && Array.isArray(P.hours) ? { hours: P.hours.slice() } : {})); }
 // The responder's fit for a session (see PLPollCalc.fitFor); sessions have no stored length, so the 2-hour default applies.
-function fitOf(pollId, s, slots) { const sl = slots || (resp(pollId) || {}).slots; return window.PLPollCalc ? window.PLPollCalc.fitFor(sl, s.date, s.time, s.len) : null; }
+function fitOf(pollId, s, slots) {
+  const sl = slots || (resp(pollId) || {}).slots, rg = rangeFor(pollId); if (!window.PLPollCalc) return null;
+  const f = window.PLPollCalc.fitFor(sl, s.date, s.time, s.len, rg); if (f) f.rg = rg; return f;
+}
 function fitBadge(f) {
   if (!f) return '';
   if (f.state === 'whole') return `<span class="pill fitwhole" data-fit="whole">You’re free then</span>`;
-  if (f.state === 'part') return `<span class="pill fitpart" data-fit="part">Partly in your hours</span> <span class="small fithours">${h.esc(window.PLPollCalc.hoursText(f.hours))}</span>`;
+  if (f.state === 'part') return `<span class="pill fitpart" data-fit="part">Partly in your hours</span> <span class="small fithours">${h.esc(window.PLPollCalc.hoursText(f.hours, f.rg))}</span>`;
   return `<br><span class="small muted fitnone" data-fit="none">Outside your available hours. You can still join if you free up time.</span>`;
 }
 const fitCls = f => f && f.state !== 'none' ? ' fit-' + f.state : '';
@@ -135,7 +153,29 @@ function createHTML() {
   return `<div class="createform" id="pollcard"><p class="small muted">Ask your group which hours they are usually free, see the best time on a heatmap, then create a session for that time. Reuse the same poll every month.</p>
   <label for="newpoll"><b>Title</b> <span class="small muted">(required: what is this poll for?)</span></label>
   <div class="row"><input id="newpoll" required aria-required="true" placeholder="e.g. Monthly Singles" class="grow" aria-label="Poll title (required)" maxlength="60"><button class="btn" id="createpoll">Create poll</button></div>
-  <div class="small warnbox" id="newpollerr" role="alert" hidden></div></div>`;
+  <div class="small warnbox" id="newpollerr" role="alert" hidden></div>
+  ${hoursPickHTML()}</div>`;
+}
+// PP-66: the hours the poll asks about. 8 AM-10 PM unless changed here; whole hours, at least 2, set once at creation.
+const hourOpt = (x, sel) => `<option value="${x}"${x === sel ? ' selected' : ''}>${x === 0 || x === 24 ? '12 AM (midnight)' : hourLabel(x)}</option>`;
+function hoursPickHTML() {
+  const st = Array.from({ length: 23 }, (_, i) => i), en = Array.from({ length: 23 }, (_, i) => i + 2);
+  return `<details class="phours" id="phours"><summary><span class="grow">Poll hours: <b id="phourstxt">8 AM–10 PM</b></span> <span class="phourschg">Change hours</span></summary>
+  <div class="row phoursrow"><label class="grow">Start <select id="phstart" aria-label="Poll hours start">${st.map(x => hourOpt(x, 8)).join('')}</select></label><label class="grow">End <select id="phend" aria-label="Poll hours end">${en.map(x => hourOpt(x, 22)).join('')}</select></label></div>
+  <p class="small muted" id="phourshint">People mark hours in this range for every day of the week. At least 2 hours. The hours can’t be changed after the poll is created.</p>
+  <div class="small warnbox" id="phourserr" role="alert" hidden></div></details>`;
+}
+function pickedHours() {
+  const a = h.$('#phstart'), b = h.$('#phend'); if (!a || !b) return { s: 8, e: 22, ok: true };
+  const s = +a.value, e = +b.value; return { s, e, ok: Number.isInteger(s) && Number.isInteger(e) && s >= 0 && e <= 24 && e - s >= 2 };
+}
+function bindHoursPick() {
+  const upd = () => {
+    const p = pickedHours(), t = h.$('#phourstxt'), err = h.$('#phourserr');
+    if (t) t.textContent = p.ok ? C().rangeLabel([p.s, p.e]) : '–';
+    if (err) { err.hidden = p.ok; err.textContent = p.ok ? '' : 'Pick an end time at least 2 hours after the start.'; }
+  };
+  ['#phstart', '#phend'].forEach(q => { const el = h.$(q); if (el) el.onchange = upd; });
 }
 // Play tab items: needs = a poll this device answers but has not answered yet; past = the poll is gone.
 function playItems() {
@@ -222,6 +262,7 @@ async function refreshHome() {
     if (r.status === 'deleted' || r.status === 'missing') { it.gone = true; continue; }
     if (r.status !== 'ok') continue;
     if (r.name) it.name = r.name;
+    if (Array.isArray(r.hours)) it.hours = r.hours;
     (r.sessions || []).forEach(s => sess.push(Object.assign({ poll: r.id, pollName: titleOf(r.name) }, s)));
   }
   // response counts (numbers only, migration 022); a failure just leaves the last known count
@@ -236,14 +277,21 @@ async function refreshHome() {
   h.rerenderHomeList();
 }
 function bindCreate() {
+  bindHoursPick();
   const b = h.$('#createpoll'); if (b) b.onclick = async () => {
     const name = h.cleanName(h.$('#newpoll').value, 60), err = h.$('#newpollerr');
     if (!name || name.length < 2 || isUntitled(name)) {
       err.hidden = false; err.textContent = 'Give the poll a title first, for example “Monthly Singles”, so people can tell your polls apart.';
       h.$('#newpoll').setAttribute('aria-invalid', 'true'); h.$('#newpoll').focus(); return;
     }
+    const hp = pickedHours();
+    if (!hp.ok) { const d = h.$('#phours'); if (d) d.open = true; const he = h.$('#phourserr'); if (he) { he.hidden = false; he.textContent = 'Pick an end time at least 2 hours after the start.'; } const e2 = h.$('#phend'); if (e2) e2.focus(); return; }
     err.hidden = true; h.$('#newpoll').removeAttribute('aria-invalid'); b.disabled = true;
-    try { const j = await rpc('pl_create_poll', { p_name: name }); remember(j.id, j.key, name, 'organizer'); location.hash = pl(j.id, j.key).slice(1); }
+    const def = hp.s === 8 && hp.e === 22;
+    try {
+      const j = def ? await rpc('pl_create_poll', { p_name: name }) : await rpc('pl_create_poll_hours', { p_name: name, p_start: hp.s, p_end: hp.e });
+      remember(j.id, j.key, name, 'organizer'); if (!def) setHours(j.id, j.hours || [hp.s, hp.e]); location.hash = pl(j.id, j.key).slice(1);
+    }
     catch (e) { h.toast((e && e.message) || 'Could not create the poll.', 5000); b.disabled = false; }
   };
 }
@@ -292,7 +340,7 @@ function bindGrid() {
 function countLine() { const el = h.$('#pcount'); if (el) el.textContent = sel.size ? sel.size + (sel.size === 1 ? ' hour' : ' hours') + ' marked' : 'No hours marked yet'; }
 
 // ---------- pages
-function stop() { clearInterval(pollT); pollT = null; P = null; R = null; lastSig = ''; dirty = false; sel = new Set(); lastInvite = null; maxSel = null; fsel = null; }
+function stop() { clearInterval(pollT); pollT = null; P = null; R = null; lastSig = ''; dirty = false; sel = new Set(); lastInvite = null; maxSel = null; fsel = null; askUsual = null; H0 = 8; NH = 14; }
 async function boot(helpers) {
   h = helpers; stop(); R = match(); if (!R) return;
   document.body.classList.remove('tv', 'watch');
@@ -312,7 +360,7 @@ async function bootResponder() {
   let j; try { j = await rpc('pl_get_poll', { p_id: R.id, p_token: tok }); } catch (e) { j = { error: e.message }; }
   if (R !== r0) return;
   if (!j || j.deleted || j.error) { if (j && j.deleted) forget(r0.id); h.setHeader(''); h.app.innerHTML = goneHTML(j); return; }
-  P = j; h.setHeader(titleOf(j.name));
+  useP(j); h.setHeader(titleOf(j.name));
   if (j.me) loadEv(j.sessions).then(ch => { if (ch && P === j && R === r0 && !dirty && !editing() && h.$('#pollsess')) h.$('#pollsess').outerHTML = sessCardHTML(); bindSessRows(); }).catch(() => { });
   if (tok && !j.me) h.LS.set('pz-presp-' + R.id, null);
   if (j.me) { remember(R.id, null, j.name, 'responder'); sel = new Set(j.me.slots || []); maxSel = C().normMax(j.me.max); saveMySlots(R.id, j.me.slots); }
@@ -335,17 +383,19 @@ function renderResponder() {
   const nameV = me ? me.name : (h.LS.get('pz-last-name', '') || '');
   h.app.innerHTML = `<div class="card" id="pollresp"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
   <p>Tap the hours you’re <b>usually free</b> to play. Drag to mark several at once. ${me ? 'You can change your answer anytime on this device.' : ''}</p>
+  ${C().rangeOf(j).def ? '' : `<p class="small muted" id="phoursnote">This poll asks about ${h.esc(C().rangeLabel(j))}.</p>`}
   <label>Your name <input id="pname" data-keep="pname" maxlength="30" value="${h.esc(nameV)}" autocomplete="name" placeholder="First name and last initial"></label>
   ${usualHTML()}
   <div class="pgrid-wrap">${gridHTML('pick')}</div>
   ${maxHTML()}
   <div class="row"><span class="small muted grow" id="pcount"></span><button type="button" class="btn sec sm" id="pclear">Clear</button></div>
   <div class="row"><button class="btn grow" id="psave">${me ? 'Update my answer' : 'Send my hours'}</button></div>
+  ${askHTML()}
   <p class="small muted">${j.responses} ${j.responses === 1 ? 'person has' : 'people have'} answered. Only the organizer sees everyone’s hours. Your answer is kept on this device so you can edit it.</p></div>
   <div class="card" id="pollrating"><h2 style="margin-top:0">Your skill level <span class="small muted">(optional)</span></h2>
   <p class="small muted">Self-reported DUPR-style level for doubles and singles. NR = not rated. It is saved on this device, sent with your answer (so the organizer sees it) and with your name when you join a session.${me ? ' Changed it? Tap “Update my answer”.' : ''}</p>${window.PLRating ? window.PLRating.rpHTML('poll') : ''}${pollGenderHTML()}</div>
   ${me ? sessCardHTML() : ''}`;
-  countLine(); bindGrid(); bindMax(); bindUsual();
+  countLine(); bindGrid(); bindMax(); bindUsual(); bindAsk();
   if (window.PLRating) window.PLRating.rpBind(h.app, st => { if (!window.PLRating.rpErr('poll')) window.PLRating.saveProfile(st.dr, st.sr); });
   bindPollGender();
   h.$('#pclear').onclick = () => { sel = new Set(); dirty = true; renderResponderKeepName(); };
@@ -354,19 +404,20 @@ function renderResponder() {
   h.app.querySelectorAll('[data-pcant]').forEach(b => { b.onclick = ev => { ev.preventDefault(); join(R.id, b.dataset.pcant, b, 'cant'); }; });
 }
 // PP-57: "Apply my usual times" marks the hours that fall in the player's Usual availability (Settings, Your profile).
+// PP-66: usual availability is kept by the hour (profile avh), so it marks exactly the saved hours that fall in this poll's
+// range (PLPollCalc.usualSlots). usualMatch below is the PP-57 block rule, kept for older profiles' tests and tools.
 // Stored codes are day * 3 + block (day 0 = Sunday, as in the grid); blocks go by each hour's start: morning = before 12 PM,
 // afternoon = 12 PM to 5 PM, evening = 5 PM and later. It only adds marks (never removes) and never sends the answer.
 const blockOf = hr => hr < 12 ? 0 : hr < 17 ? 1 : 2;
 function usualMatch(av, slots) { const want = new Set(av || []); return (slots || []).filter(s => want.has(Math.floor(s / NH) * 3 + blockOf(H0 + s % NH))); }
-const allSlots = () => Array.from({ length: 7 * NH }, (_, i) => i);
 const myUsual = () => (window.PLRating && window.PLRating.usual ? window.PLRating.usual() : []);
-const usualWords = av => (window.PLRating && window.PLRating.usualSummary ? window.PLRating.usualSummary(av) : '');
+const usualWords = hrs => (window.PLRating && window.PLRating.usualSummaryH ? window.PLRating.usualSummaryH(hrs) : '');
 function usualHTML() {
   const av = myUsual(); if (!av.length) return '';
   return `<div class="pusual" id="pusual"><button type="button" class="btn sec" id="papplyusual">Apply my usual times</button><span class="small muted pusualsum">Your usual times: ${h.esc(usualWords(av))}</span><p class="small pusualmsg" id="papplymsg" role="status" aria-live="polite" hidden></p></div>`;
 }
 function applyUsual() {
-  const av = myUsual(), m = usualMatch(av, allSlots()), w = usualWords(av); let added = 0;
+  const av = myUsual(), m = C().usualSlots(av, RG()), w = usualWords(av); let added = 0;
   m.forEach(s => { if (!sel.has(s)) { sel.add(s); added++; } });
   if (added) { dirty = true; h.app.querySelectorAll('#pgrid .pc').forEach(el => { const on = sel.has(+el.dataset.slot); el.classList.toggle('on', on); el.setAttribute('aria-selected', String(on)); }); countLine(); }
   const send = P && P.me ? 'Update my answer' : 'Send my hours';
@@ -376,6 +427,36 @@ function applyUsual() {
   const el = h.$('#papplymsg'); if (el) { el.hidden = false; el.textContent = msg; el.dataset.added = String(added); el.dataset.matched = String(m.length); }
 }
 function bindUsual() { const b = h.$('#papplyusual'); if (b) b.onclick = applyUsual; }
+// PP-66: after an answer is sent, offer to keep its hours as the usual availability when they differ from it inside this
+// poll's range. Saving replaces the usual hours inside the range and keeps the rest. Asked once per answer: the answer is
+// remembered (pz-usualask, per poll) when the offer shows, so the same answer is never offered again. No offer for an
+// answer with no hours.
+const askSig = slots => slots.slice().sort((a, b) => a - b).join(',');
+function maybeAsk(id, slots) {
+  askUsual = null;
+  if (!window.PLRating || !window.PLRating.saveUsualHours || !slots.length) return;
+  const rg = RG(); if (!C().usualDiffers(myUsual(), slots, rg)) return;
+  const seen = h.LS.get('pz-usualask', {}) || {}, sg = askSig(slots); if (seen[id] === sg) return;
+  seen[id] = sg; const keys = Object.keys(seen); if (keys.length > 30) delete seen[keys[0]];
+  h.LS.set('pz-usualask', seen);
+  askUsual = { id, slots: slots.slice(), rg };
+}
+function askHTML() {
+  if (!askUsual || !R || askUsual.id !== R.id) return '';
+  const has = myUsual().length, lab = C().rangeLabel(askUsual.rg);
+  return `<div class="pask" id="paskusual" role="region" aria-labelledby="paskh"><p id="paskh" tabindex="-1"><b>Save these hours as your usual availability?</b></p>
+  <p class="small muted">${has ? `They’re different from your usual times. Saving replaces your usual times between ${h.esc(lab)} and keeps your other hours.` : 'Then “Apply my usual times” can fill in your next poll for you.'} You can change them anytime in Settings.</p>
+  <div class="row"><button type="button" class="btn" id="pasksave">Save</button><button type="button" class="btn sec" id="pasknot">Not now</button></div></div>`;
+}
+function bindAsk() {
+  const box = h.$('#paskusual'); if (!box) return;
+  h.$('#pasksave').onclick = () => {
+    const a = askUsual; askUsual = null; if (!a) return;
+    window.PLRating.saveUsualHours(C().mergeUsual(myUsual(), a.slots, a.rg));
+    h.toast('Saved as your usual times', 2600); renderResponderKeepName();
+  };
+  h.$('#pasknot').onclick = () => { askUsual = null; box.remove(); };
+}
 // "How many games will you play?" Any (default) or 1-4. Saved with the answer; the organizer sees "max N" next to the name.
 const MAX_OPTS = [[null, 'Any'], [1, '1'], [2, '2'], [3, '3'], [4, '4']];
 function maxHTML() {
@@ -409,16 +490,19 @@ async function saveResponse() {
     let j;
     // p_v: 1 = this client sends the game limit and ratings (null = Any / NR); older clients leave them as stored.
     const pr = (window.PLRating && window.PLRating.profile()) || {};
-    const extra = { p_max: maxSel, p_dr: pr.dr == null ? null : pr.dr, p_sr: pr.sr == null ? null : pr.sr, p_v: 1 };
+    // p_v 2 (PP-66): this client draws the poll's own hours, so it may answer polls that have them.
+    const extra = { p_max: maxSel, p_dr: pr.dr == null ? null : pr.dr, p_sr: pr.sr == null ? null : pr.sr, p_v: 2 };
     const slots = [...sel].sort((x, y) => x - y);
     try { j = await rpc('pl_poll_respond', Object.assign({ p_id: R.id, p_token: r0 ? r0.token : null, p_name: name, p_slots: slots }, extra)); }
     catch (e) { if (e && e.data && e.data.code === 'token') { h.LS.set('pz-presp-' + R.id, null); j = await rpc('pl_poll_respond', Object.assign({ p_id: R.id, p_token: null, p_name: name, p_slots: slots }, extra)); } else throw e; }
     if (j.token) h.LS.set('pz-presp-' + R.id, { rid: j.rid, token: j.token });
     saveMySlots(R.id, slots);
+    maybeAsk(R.id, slots);
     h.LS.set('pz-last-name', j.name);
     remember(R.id, null, P.name, 'responder'); dirty = false;
     h.toast(j.updated ? 'Answer updated' : 'Thanks! Your hours were sent.', 2600);
     await bootResponder();
+    const ab = h.$('#paskusual'); if (ab) { try { ab.scrollIntoView({ block: 'nearest' }); } catch (e) { } const hh = h.$('#paskh'); if (hh) { try { hh.focus({ preventScroll: true }); } catch (e) { } } }
   } catch (e) { h.toast((e && e.message) || 'Could not send.', 5000); b.disabled = false; }
 }
 
@@ -434,12 +518,12 @@ async function bootAdmin() {
     h.app.innerHTML = j && j.error && (j.status === 403 || /organizer link/i.test(j.error)) ? `<div class="card"><h1>Organizer link not valid</h1><p>This poll organizer link is wrong or incomplete. <a href="${pl(r0.id)}">Open the responder page</a></p></div>` : goneHTML(j);
     return;
   }
-  P = j; h.setHeader(titleOf(j.name)); remember(R.id, R.key, j.name, 'organizer');
+  remember(R.id, R.key, j.name, 'organizer'); useP(j); h.setHeader(titleOf(j.name));
   if (h.markPoll) h.markPoll(R.id, j.name, (j.list || []).length); // PP-62
   lastSig = sig(j); renderAdmin();
   pollT = setInterval(async () => {
     if (!R || !R.admin || R !== r0 || document.hidden) return;
-    try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted && sig(k) !== lastSig && !editing()) { P = k; lastSig = sig(k); if (h.markPoll) h.markPoll(R.id, k.name, (k.list || []).length); renderAdmin(); } } catch (e) { }
+    try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted && sig(k) !== lastSig && !editing()) { useP(k); lastSig = sig(k); if (h.markPoll) h.markPoll(R.id, k.name, (k.list || []).length); renderAdmin(); } } catch (e) { }
   }, 15000);
 }
 const sig = j => JSON.stringify([j.version, j.name, j.minPlayers, (j.list || []).map(r => [r.rid, r.updated]), (j.sessions || []).map(s => [s.sid, s.name, s.date, s.time, s.ended, s.ev || null])]);
@@ -456,13 +540,13 @@ function rateBadge(r) {
   const v = C().ratingOf(r || {}, psGT), lab = psGT === 'singles' ? 'Singles' : 'Doubles';
   return ` <span class="rt${v === 'NR' ? ' nr' : ''}" title="${lab} rating" aria-label="${lab} rating ${v === 'NR' ? 'not rated' : v}">${v}</span>`;
 }
-const fhours = () => fsel ? C().blockHours(fsel.start, fsel.len) : [];
+const fhours = () => fsel ? C().blockHours(fsel.start, fsel.len, RG()) : [];
 function defLen() { const b = P ? bestBlock(P.list || [], 2) : null; return b ? Math.min(b.len, 4) : 2; }
 function dateLabel(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); if (!m) return null; return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }); }
 function freeData() {
-  const c = C(), res = c.freeAt(P.list || [], fsel.day, fsel.start, fsel.len);
+  const c = C(), res = c.freeAt(P.list || [], fsel.day, fsel.start, fsel.len, RG());
   const when = c.whenText(fsel.day, fsel.start, fsel.len, fsel.date ? dateLabel(fsel.date) : null);
-  return { res, when, text: c.copyText(titleOf(P.name), when, res, psGT) };
+  return { res, when, text: c.copyText(titleOf(P.name), when, res, psGT, RG()) };
 }
 function freeHTML() {
   if (!fsel) return '';
@@ -470,11 +554,11 @@ function freeHTML() {
   const src = fsel.src === 'create' ? 'Date and time picked in “Create a session”' : fsel.src === 'session' ? 'Time of ' + h.esc(fsel.name || 'the session') : 'Hour tapped on the heatmap';
   const lens = [1, 2, 3, 4]; if (!lens.includes(fsel.len)) lens.push(fsel.len);
   const out = fsel.start < H0 * 60 || fsel.start + fsel.len * 60 > (H0 + NH) * 60;
-  const row = (r, hs) => `<li class="pfr"><span class="pfn"><b>${h.esc(r.name)}</b>${maxBadge(r)}${rateBadge(r)}</span>${hs ? `<span class="small muted pfh">${h.esc(c.hoursText(hs))}</span>` : ''}</li>`;
+  const row = (r, hs) => `<li class="pfr"><span class="pfn"><b>${h.esc(r.name)}</b>${maxBadge(r)}${rateBadge(r)}</span>${hs ? `<span class="small muted pfh">${h.esc(c.hoursText(hs, RG()))}</span>` : ''}</li>`;
   return `<section id="pfree" class="pfree" role="region" aria-labelledby="pfreeh">
   <div class="row pfhead"><h3 id="pfreeh" class="grow" tabindex="-1">Who’s free: ${h.esc(when)}</h3><button type="button" class="btn sec sm" id="pfreeclose" aria-label="Close who’s free">Close</button></div>
   <p class="small muted" id="pfreesrc">${src}. ${res.whole.length} free the whole time · ${res.part.length} part of the time.</p>
-  ${!res.hours.length ? '<div class="warnbox small" id="pfreeout">This time is outside the poll’s hours (8 AM–10 PM), so nobody was asked about it.</div>' : out ? '<p class="small muted" id="pfreeout">Only the hours between 8 AM and 10 PM were asked in the poll.</p>' : ''}
+  ${!res.hours.length ? `<div class="warnbox small" id="pfreeout">This time is outside the poll’s hours (${h.esc(c.rangeLabel(RG()))}), so nobody was asked about it.</div>` : out ? `<p class="small muted" id="pfreeout">Only the hours between ${h.esc(c.rangeLabel(RG()).replace('–', ' and '))} were asked in the poll.</p>` : ''}
   <div class="row"><label>Length <select id="pfreelen" aria-label="Length of the time block">${lens.map(n => `<option value="${n}"${n === fsel.len ? ' selected' : ''}>${n} ${n === 1 ? 'hour' : 'hours'}</option>`).join('')}</select></label><button type="button" class="btn sm" id="pfreecopy">Copy list</button></div>
   <h4>Free the whole time <span class="pill" id="pfwholen">${res.whole.length}</span></h4>
   <ul class="pflist" id="pfwhole">${res.whole.map(r => row(r)).join('') || '<li class="small muted">Nobody is free for all of it.</li>'}</ul>
@@ -513,7 +597,7 @@ function renderAdmin() {
   const link = abs(pl(j.id));
   const invite = `${titleOf(j.name)}: when are you usually free to play? Tap the hours that work for you (takes a minute, no sign-up): ${link}`;
   const dDef = best ? nextDateFor(best.day, H0 + best.start) : h.todayStr();
-  const tDef = best ? pad(H0 + best.start) + ':00' : '18:00';
+  const tDef = best ? pad(H0 + best.start) + ':00' : (18 >= H0 && 18 < H0 + NH ? '18:00' : pad(H0) + ':00');
   const sess = (j.sessions || []);
   const fmtOpt = psGT === 'singles' ? [['rotate', 'Rotate opponents'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record']] : [['rotate', 'Rotate partners'], ['ladder', 'Up & down ladder'], ['swiss', 'Match by record'], ['discovery', 'Discovery ladder (winners stay together, losers split)']];
   h.app.innerHTML = `<div class="card" id="pollshare"><h1 style="margin-top:0" id="ptitleh">${h.esc(titleOf(j.name))}</h1>
@@ -526,6 +610,7 @@ function renderAdmin() {
   <div class="card" id="pollheat"><h2 style="margin-top:0">Who’s free <span class="pill" id="presponses">${list.length} ${list.length === 1 ? 'answer' : 'answers'}</span></h2>
   <div class="row"><label>Target players <input type="number" id="pmin" min="2" max="64" value="${min}" style="width:5em"></label><button class="btn sec sm" id="pminsave">Save target</button></div>
   ${bestText(best, min)}
+  ${C().rangeOf(j).def ? '' : `<p class="small muted" id="phoursnote">Poll hours: ${h.esc(C().rangeLabel(j))} (set when the poll was created).</p>`}
   <div class="pgrid-wrap">${gridHTML('heat', c, best, max)}</div>
   <p class="small muted"><span class="pc-key best"></span> best block · darker = more people free. Numbers are how many people are free that hour. <b>Tap an hour</b> to see who’s free then.</p>
   <div id="pfreewrap">${freeHTML()}</div>
@@ -594,7 +679,7 @@ function sessionInvite(name, date, time, sid, pcode, ev) {
   const rule = ev && E ? E.ruleText(ev.min, ev.max) : '';
   return `${bits.join(' · ')}.${rule ? ' ' + rule + '.' : ''} Join here (pick your name or add it): ${link}`;
 }
-async function refreshAdmin() { try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted) { P = k; lastSig = sig(k); if (h.markPoll) h.markPoll(R.id, k.name, (k.list || []).length); renderAdmin(); } } catch (e) { } }
+async function refreshAdmin() { try { const k = await rpc('pl_get_poll_admin', { p_id: R.id, p_key: R.key }); if (k && !k.error && !k.deleted) { useP(k); lastSig = sig(k); if (h.markPoll) h.markPoll(R.id, k.name, (k.list || []).length); renderAdmin(); } } catch (e) { } }
 async function createSession() {
   const b = h.$('#pscreate');
   const name = h.cleanName(h.$('#psname').value, 40) || (isUntitled(P.name) ? 'Session' : P.name.slice(0, 40));

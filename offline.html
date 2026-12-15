@@ -628,6 +628,22 @@ label.tgl{align-items:flex-start;padding:8px 0}label.tgl input{flex:none;margin-
 .whosheet #whoname{width:100%;box-sizing:border-box}.whosheet .claimbtn{min-height:48px}.claimbtn.whomine{border-color:var(--brand)}.whosheet #whopoll .btn{width:100%}
 .pollsessrow .mineacts{flex-wrap:wrap}
 
+/* PP-66: poll hours on the create form, the save-as-usual offer, half-filled availability blocks */
+.phours{margin:10px 0 0;border:1px solid var(--line);border-radius:10px;padding:0 10px}
+.phours>summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none;font-size:15px}
+.phours>summary::-webkit-details-marker{display:none}
+.phours .phourschg{color:var(--brand);font-weight:700;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}
+.phours[open] .phourschg{text-decoration:none}
+.phours .phoursrow{gap:10px;flex-wrap:wrap}.phours .phoursrow label{min-width:120px}
+.phours select{min-height:44px;width:100%}
+.phours p,.phours .warnbox{margin:6px 0 10px}
+.pask{margin-top:12px;padding:12px;border:2px solid var(--brand);border-radius:12px;background:var(--card)}
+.pask p{margin:0 0 6px}.pask #paskh:focus{outline:none}
+.pask .row{gap:10px}.pask .btn{min-height:44px;flex:1}
+.avc[aria-pressed=mixed]{background:linear-gradient(135deg,var(--brand) 0 50%,var(--card) 50% 100%);border-color:var(--brand)}
+.avkey{display:inline-block;width:18px;height:18px;vertical-align:-4px;border:2px solid var(--brand);border-radius:5px;background:linear-gradient(135deg,var(--brand) 0 50%,var(--card) 50% 100%)}
+.avpartnote{margin:8px 0 0}
+
 </style>
 </head>
 <body>
@@ -3478,15 +3494,47 @@ const gOf = v => (v === 'M' || v === 'F') ? v : '';
 // before 12 PM, 1 = afternoon 12-5 PM, 2 = evening 5 PM and later). It lives in pz-profile, so linked devices and the recovery
 // copy carry it like the rest of the profile. An empty list is stored as no av at all.
 const avOf = v => Array.isArray(v) ? [...new Set(v.filter(n => Number.isInteger(n) && n >= 0 && n < 21))].sort((a, b) => a - b) : [];
-const profile = () => { const p = LS.get('pz-profile', null) || {}; return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr), g: gOf(p.g), av: avOf(p.av) }; };
+// PP-66: avh = usual availability by the hour, a sorted list of day * 24 + hour (day 0 = Sunday, hour 0-23), so it fits a poll
+// with any hours. av is still written next to it, worked out from avh (a block counts as on when any of its hours is on, by the
+// PP-57 rule: morning = before 12 PM, afternoon = 12-5 PM, evening = 5 PM and later), so a linked device still on an older
+// version keeps showing and applying sensible blocks. If an older version then changes av, the blocks it changed are rewritten
+// in avh (turned on = the block's Settings hours below, turned off = none of its hours) and every other hour is kept.
+// A profile with only av (saved before PP-66) reads as the Settings hours of its blocks.
+// Settings' quick blocks set whole hour ranges: Morning 6 AM-12 PM, Afternoon 12-5 PM, Evening 5-10 PM. Hours outside them
+// (before 6 AM, from 10 PM) come from a poll answer saved as usual hours.
+const AVB_HOURS = [[6, 12], [12, 17], [17, 22]];
+const avbOf = hr => hr < 12 ? 0 : hr < 17 ? 1 : 2;
+const avhClean = v => Array.isArray(v) ? [...new Set(v.filter(n => Number.isInteger(n) && n >= 0 && n < 168))].sort((a, b) => a - b) : [];
+const blockHrs = (d, b) => { const out = []; for (let x = AVB_HOURS[b][0]; x < AVB_HOURS[b][1]; x++) out.push(d * 24 + x); return out; };
+const avFromH = hrs => avOf([...new Set(avhClean(hrs).map(x => Math.floor(x / 24) * 3 + avbOf(x % 24)))]);
+const hFromAv = av => avhClean([].concat(...avOf(av).map(c => blockHrs(Math.floor(c / 3), c % 3))));
+function avhOfRaw(p) {
+  if (!p || typeof p !== 'object') return [];
+  const av = avOf(p.av);
+  if (!Array.isArray(p.avh)) return hFromAv(av);
+  const hrs = avhClean(p.avh), der = new Set(avFromH(hrs)), now = new Set(av);
+  if (der.size === now.size && [...der].every(c => now.has(c))) return hrs;
+  const set = new Set(hrs);
+  for (let c = 0; c < 21; c++) {
+    if (der.has(c) === now.has(c)) continue;
+    const d = Math.floor(c / 3), b = c % 3;
+    if (now.has(c)) blockHrs(d, b).forEach(x => set.add(x)); else for (let x = 0; x < 24; x++) if (avbOf(x) === b) set.delete(d * 24 + x);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+const profile = () => { const p = LS.get('pz-profile', null) || {}, avh = avhOfRaw(p); return { name: p.name || LS.get('pz-last-name', '') || '', dr: nrOf(p.dr), sr: nrOf(p.sr), g: gOf(p.g), av: avFromH(avh), avh }; };
 // g omitted (undefined) keeps the saved gender.
 // av omitted (undefined) keeps the saved usual availability; other fields already in pz-profile are kept as they are.
-const saveProfile = (dr, sr, name, g, av) => {
+// avh (PP-66, hours) wins over av when both are given; either one writes both fields (see avhOfRaw).
+const saveProfile = (dr, sr, name, g, av, avh) => {
   const old = profile(), raw = LS.get('pz-profile', null);
   const o = Object.assign({}, raw && typeof raw === 'object' ? raw : {}, { name: name != null ? name : old.name, dr: dr == null ? null : dr, sr: sr == null ? null : sr, g: g === undefined ? old.g : gOf(g) });
-  if (av !== undefined) { const a = avOf(av); if (a.length) o.av = a; else delete o.av; }
+  if (avh !== undefined || av !== undefined) { const hs = avh !== undefined ? avhClean(avh) : hFromAv(av); if (hs.length) { o.avh = hs; o.av = avFromH(hs); } else { delete o.avh; delete o.av; } }
   LS.set('pz-profile', o);
 };
+// PP-66: save usual hours only (from a poll answer); every other profile field stays.
+const saveUsualHours = hrs => { const raw = LS.get('pz-profile', null), o = Object.assign({}, raw && typeof raw === 'object' ? raw : {}), hs = avhClean(hrs);
+  if (hs.length) { o.avh = hs; o.av = avFromH(hs); } else { delete o.avh; delete o.av; } LS.set('pz-profile', o); };
 // PP-61: game details in the profile. paddles (the paddle bag), defaultPaddle, ratedInterest and historyOptIn (off by default)
 // live in pz-profile next to the fields above, so linked devices and the recovery copy carry them; older versions keep
 // profile fields they do not know as they are. Turning historyOptIn off only hides the History view: games are still
@@ -3578,7 +3626,7 @@ async function pushRatedInterest(pid) {
 }
 // "Tue, Thu evenings · Sat mornings": days with the same times are grouped, Monday first.
 const AV_DAYS = [1, 2, 3, 4, 5, 6, 0], AV_DS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], AV_DL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const AV_BLOCKS = [['Morning', 'before 12 PM', 'mornings'], ['Afternoon', '12–5 PM', 'afternoons'], ['Evening', '5 PM+', 'evenings']];
+const AV_BLOCKS = [['Morning', '6 AM–12 PM', 'mornings'], ['Afternoon', '12–5 PM', 'afternoons'], ['Evening', '5–10 PM', 'evenings']];
 function usualSummary(v) {
   const av = new Set(avOf(v)); if (!av.size) return '';
   if (av.size === 21) return 'Any day, any time';
@@ -3590,6 +3638,30 @@ function usualSummary(v) {
     const ds = s === '1,2,3,4,5' ? (all ? 'Weekdays' : 'Weekday') : s === '6,0' ? (all ? 'Weekends' : 'Weekend') : g.days.map(d => AV_DS[d]).join(', ');
     return ds + ' ' + (all ? 'all day' : blW(g.bl)); };
   return groups.map(one).join(' · ');
+}
+// PP-66: the summary for usual hours. Days whose hours are exactly whole Settings blocks keep the block wording above
+// ("Tue, Thu evenings"); any other day lists its hours ("Tue 6–8 PM"). Days with the same hours are grouped, Monday first.
+const hrTxt = x => { const hh = x % 24; return (hh % 12 || 12) + (hh < 12 ? ' AM' : ' PM'); };
+const spanTxt = (a, b) => { const sa = hrTxt(a), sb = hrTxt(b); return sa.slice(-2) === sb.slice(-2) && a < 12 === b < 12 && b !== 24 && b !== 12 ? sa.slice(0, -3) + '–' + sb : sa + '–' + sb; };
+function dayHoursText(hs) {
+  const out = []; let i = 0;
+  while (i < hs.length) { let j = i; while (j + 1 < hs.length && hs[j + 1] === hs[j] + 1) j++; out.push(spanTxt(hs[i], hs[j] + 1)); i = j + 1; }
+  return out.join(', ');
+}
+const dayHours = (set, d) => { const out = []; for (let x = 0; x < 24; x++) if (set.has(d * 24 + x)) out.push(x); return out; };
+// Block state of a day in Settings: 'on' (every hour of the block), 'part' (some), 'off'.
+const blockState = (set, d, b) => { const hs = blockHrs(d, b), n = hs.filter(x => set.has(x)).length; return n === hs.length ? 'on' : n ? 'part' : 'off'; };
+function usualSummaryH(v) {
+  const hrs = avhClean(v); if (!hrs.length) return '';
+  const set = new Set(hrs), whole = d => { const hs = dayHours(set, d); return [0, 1, 2].filter(b => blockState(set, d, b) === 'on').reduce((n, b) => n + AVB_HOURS[b][1] - AVB_HOURS[b][0], 0) === hs.length; };
+  if (AV_DAYS.every(whole)) return usualSummary(avFromH(hrs));
+  const groups = [];
+  for (const d of AV_DAYS) {
+    const hs = dayHours(set, d); if (!hs.length) continue;
+    const k = whole(d) ? usualSummary(avFromH(hs.map(x => d * 24 + x))).replace(/^\S+ /, '') : dayHoursText(hs);
+    let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, days: [] }); g.days.push(d);
+  }
+  return groups.map(g => { const s = g.days.join(','); return (s === '1,2,3,4,5' ? 'Weekdays' : s === '6,0' ? 'Weekends' : s === '1,2,3,4,5,6,0' ? 'Every day' : g.days.map(d => AV_DS[d]).join(', ')) + ' ' + g.k; }).join(' · ');
 }
 // After picking a name from the list: if that roster entry has a gender and this device has none saved, remember it.
 const rememberGender = pid => { const g = gOf(P(pid).g); if (g && !profile().g) saveProfileGender(g); };
@@ -3710,7 +3782,7 @@ function openMaxGames(pid) {
   const first = modal.querySelector('[data-mg][aria-pressed="true"]') || modal.querySelector('[data-mg]'); if (first) first.focus();
 }
 window.PLGear = { RATED_LABEL, ratedPlural, gear, saveGear, cleanPaddle, cleanLevel, fieldsHTML: gameFieldsHTML, bindFields: bindGameFields, readFields: readGameFields, gfGet };
-window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS, usual: () => profile().av, usualSummary };
+window.PLRating = { RQ, fmtRating, profile, saveProfile, saveGender: saveProfileGender, rpState, rpHTML, rpBind, rpErr, RPS, usual: () => profile().avh, usualSummary, usualSummaryH, saveUsualHours, avhOfRaw };
 const FMT_HELP_SINGLES = { rotate: 'Rotate = one player per side, fair byes, fresh opponents each round (fewest repeats).', ladder: 'Up & down ladder = one player per side; winners move up a court, losers move down. Top-court winners and bottom-court losers stay. Set the top court on the Courts tab.', swiss: 'Match by record = after each round, players with similar records (by your Rank by setting) play each other. Nobody is eliminated; rematches are avoided. The best records play on the top court.' };
 const fmtHelp = f => (SINGLES() ? FMT_HELP_SINGLES : FMT_HELP)[f];
 // Formats offered for a game type (Discovery ladder is doubles only; the other three work for both; rotate means rotating partners in doubles, opponents in singles).
@@ -4046,8 +4118,8 @@ async function loadSessPoll(force) {
     const r = admin ? await window.PLRemote.rpc('pl_session_poll_admin', { p_id: id, p_key: KEY }) : await window.PLRemote.rpc('pl_session_poll', { p_id: id, p_code: code });
     if (!S || S.id !== id) return;
     const prev = SPOLL && SPOLL.sid === id ? SPOLL : null;
-    SPOLL = { sid: id, admin, at: Date.now(), poll: (r && r.poll) || null, name: (r && r.name) || '', list: admin && r && Array.isArray(r.list) ? r.list : null };
-    const sig = x => JSON.stringify(x ? [x.poll, x.name, x.list] : [null, '', null]);
+    SPOLL = { sid: id, admin, at: Date.now(), poll: (r && r.poll) || null, name: (r && r.name) || '', list: admin && r && Array.isArray(r.list) ? r.list : null, hours: r && Array.isArray(r.hours) ? r.hours : null };
+    const sig = x => JSON.stringify(x ? [x.poll, x.name, x.list, x.hours] : [null, '', null, null]);
     if (sig(prev) !== sig(SPOLL)) render();
   } catch (e) {
     if (noFn(e)) spRpc = false; // the server does not have migration 025 yet: behave as before
@@ -4158,7 +4230,8 @@ function pollAttCard() {
   const sp = sessPoll(), C = window.PLPollCalc;
   if (!REMOTE || route.view !== 'admin' || !sp || !sp.list || S.ended || !C || !C.sessionAttendance) return '';
   const E = EN(), roster = S.players.filter(p => !p.removed).map(p => ({ id: p.id, name: p.name, rsvp: E.rsvpOf(p) }));
-  const a = C.sessionAttendance(sp.list, roster, S.date, S.time);
+  const rg = C.rangeOf ? C.rangeOf(sp.hours) : { h0: C.H0, nh: C.NH }; // PP-66: the poll's own hours
+  const a = C.sessionAttendance(sp.list, roster, S.date, S.time, sp.hours);
   const tag = inPoll => inPoll ? '' : ' <span class="pill notinpoll">Not in poll</span>';
   const row = (k, name, extra) => '<div class="row pattrow" data-patt="' + k + '"><span class="grow">' + esc(name) + (extra || '') + '</span></div>';
   const sec = (k, title, items, open, cls) => '<details class="attsec pattsec' + (cls ? ' ' + cls : '') + '" id="patt-' + k + '"' + (open ? ' open' : '') + '><summary><b>' + title + '</b> <span class="pill">' + items.length + '</span></summary>' + (items.join('') || '<p class="small muted">Nobody.</p>') + '</details>';
@@ -4166,8 +4239,8 @@ function pollAttCard() {
   const cant = a.cant.map(x => row('cant', x.p.name, tag(x.inPoll)));
   const none = a.none.map(x => row('none', x.name, (x.r && C.maxLabel(x.r.max) ? ' <span class="small muted">' + C.maxLabel(x.r.max) + '</span>' : '') + tag(x.inPoll)));
   const nf = a.notFree.map(x => row('notfree', x.name));
-  const when = a.known ? C.DAYS[Math.floor(a.slot / C.NH)] + ' ' + C.hourLabel(C.H0 + a.slot % C.NH) : '';
-  const rule = a.known ? 'No response yet: answered the poll, marked ' + esc(when) + ' (the hour the session starts) and hasn’t said Going or Can’t make it.' : 'This session has no start time inside the poll’s hours (8 AM–10 PM), so everyone who answered and hasn’t replied is under No response yet.';
+  const when = a.known ? C.DAYS[Math.floor(a.slot / rg.nh)] + ' ' + C.hourLabel(rg.h0 + a.slot % rg.nh) : '';
+  const rule = a.known ? 'No response yet: answered the poll, marked ' + esc(when) + ' (the hour the session starts) and hasn’t said Going or Can’t make it.' : 'This session has no start time inside the poll’s hours (' + esc(C.rangeLabel ? C.rangeLabel(sp.hours) : '8 AM–10 PM') + '), so everyone who answered and hasn’t replied is under No response yet.';
   const nNot = a.going.filter(x => !x.inPoll).length, n = sp.list.length;
   return '<div class="card" id="pollatt"><h2 style="margin-top:0">From the poll</h2><p class="small muted" style="margin-top:0"><b>' + esc(sp.name) + '</b> · ' + n + (n === 1 ? ' answer' : ' answers') + '. Only you see this card. Players see only who is going and who can’t make it.</p>'
     + '<div class="row" style="margin-bottom:6px"><button type="button" class="btn sec" id="pollattcopy">Copy poll link</button><span class="small muted grow">Invite people who aren’t in the poll yet.</span></div>'
@@ -5649,7 +5722,7 @@ function profileCardHTML() {
   if (!setEdit) {
     return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
     <p class="small muted">Saved on this device, and copied to your linked devices and your recovery copy if you use them. It fills in your name and skill level when you join a session or answer a poll, and your usual times can mark a poll for you with one tap.</p>
-    <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div><div><dt>Usual availability</dt><dd id="pf-av">${p.av.length ? esc(usualSummary(p.av)) : '<span class="muted">Not set</span>'}</dd></div></dl>
+    <dl class="setlist"><div><dt>Name</dt><dd id="pf-name">${p.name ? esc(p.name) : '<span class="muted">Not set</span>'}</dd></div><div><dt>Gender</dt><dd id="pf-gender">${GENDER_WORD[p.g]}</dd></div><div><dt>Doubles level</dt><dd id="pf-dr">${p.dr == null ? 'Not rated' : fmtRating(p.dr)}</dd></div><div><dt>Singles level</dt><dd id="pf-sr">${p.sr == null ? 'Not rated' : fmtRating(p.sr)}</dd></div><div><dt>Usual availability</dt><dd id="pf-av">${p.avh.length ? esc(usualSummaryH(p.avh)) : '<span class="muted">Not set</span>'}</dd></div></dl>
     <div class="row"><button type="button" class="btn sec" id="pf-edit">Edit</button></div>${REMOTE ? gearHTML() : ''}</div>`;
   }
   return `<div class="card" id="setprofile"><h2>👤 Your profile</h2>
@@ -5657,7 +5730,7 @@ function profileCardHTML() {
     <input id="pf-nameinp" class="setinput" type="text" autocomplete="off" maxlength="30" placeholder="Your name" value="${esc(setDraft.name)}">
     <div class="row pgend" style="margin-top:10px"><span class="small muted grow">Gender (for mixed pairing, optional)</span>${genderPickHTML('data-sg', setDraft.g, 'Gender (optional)')}</div>
     <p class="small muted" style="margin:10px 0 4px">Self-reported skill level. NR = not rated.</p>${rpHTML('settings')}
-    ${availEditHTML(setDraft.av)}
+    ${availEditHTML(setDraft.avh)}
     <div class="small warnbox" id="pf-err" role="alert" hidden></div>
     <div class="row" style="margin-top:10px"><button type="button" class="btn grow" id="pf-save">Save profile</button><button type="button" class="btn sec" id="pf-cancel">Cancel</button></div></div>`;
 }
@@ -5693,33 +5766,47 @@ function bindGear() {
   $('#pf-histopt').onchange = e => { saveGear({ historyOptIn: e.target.checked }); toast(e.target.checked ? 'Game history on' : 'Game history hidden. Your games are kept.'); };
 }
 // Usual availability editor: one row per day (Monday first), three toggles per row, each at least 48 px tall.
-function availEditHTML(av) {
-  const on = new Set(avOf(av));
+// PP-66: the toggles edit hours (avh). A block is pressed when all of its hours are saved, "mixed" (half filled) when only
+// some are (hours saved from a poll answer); tapping a pressed block clears its hours, tapping any other block fills it.
+const avPressed = (set, d, b) => { const st = blockState(set, d, b); return st === 'on' ? 'true' : st === 'part' ? 'mixed' : 'false'; };
+const avAria = (set, d, b) => AV_DL[d] + ' ' + AV_BLOCKS[b][0].toLowerCase() + (blockState(set, d, b) === 'part' ? ', partly: ' + dayHoursText(dayHours(set, d).filter(x => x >= AVB_HOURS[b][0] && x < AVB_HOURS[b][1])) : '');
+function availEditHTML(avh) {
+  const on = new Set(avhClean(avh)), anyPart = AV_DAYS.some(d => [0, 1, 2].some(b => blockState(on, d, b) === 'part'));
   return `<fieldset class="avset" id="pf-av-edit"><legend><b>Usual availability</b> <span class="small muted">(optional)</span></legend>
-  <p class="small muted" style="margin:2px 0 8px">Tap the times you can usually play. On a Find a time poll, “Apply my usual times” marks the matching hours for you (you still send your answer yourself).</p>
+  <p class="small muted" style="margin:2px 0 8px">Tap the times you can usually play. On a Find a time poll, “Apply my usual times” marks the matching hours for you (you still send your answer yourself). After you answer a poll, you can save its hours here too.</p>
   <div class="avtbl" role="group" aria-label="Usual availability"><span class="avh"></span>${AV_BLOCKS.map(([l, s]) => `<span class="avh">${l}<small>${s}</small></span>`).join('')}
-  ${AV_DAYS.map(d => `<span class="avday" title="${AV_DL[d]}">${AV_DS[d]}</span>` + [0, 1, 2].map(b => `<button type="button" class="avc" data-av="${d * 3 + b}" aria-pressed="${on.has(d * 3 + b)}" aria-label="${AV_DL[d]} ${AV_BLOCKS[b][0].toLowerCase()}"></button>`).join('')).join('')}</div>
-  <div class="row" style="margin-top:8px"><span class="small muted grow" id="pf-avsum">${on.size ? esc(usualSummary([...on])) : 'Not set'}</span><button type="button" class="btn sec sm" id="pf-avclear">Clear times</button></div></fieldset>`;
+  ${AV_DAYS.map(d => `<span class="avday" title="${AV_DL[d]}">${AV_DS[d]}</span>` + [0, 1, 2].map(b => `<button type="button" class="avc" data-av="${d * 3 + b}" aria-pressed="${avPressed(on, d, b)}" aria-label="${esc(avAria(on, d, b))}"></button>`).join('')).join('')}</div>
+  <p class="small muted avpartnote" id="pf-avpart"${anyPart ? '' : ' hidden'}><span class="avkey" aria-hidden="true"></span> Half filled = some hours of that block, saved from a poll. Tap it to fill the whole block.</p>
+  <div class="row" style="margin-top:8px"><span class="small muted grow" id="pf-avsum">${on.size ? esc(usualSummaryH([...on])) : 'Not set'}</span><button type="button" class="btn sec sm" id="pf-avclear">Clear times</button></div></fieldset>`;
 }
 function bindProfileCard() {
   const card = $('#setprofile'); if (!card) return;
   bindGear();
   const redraw = () => { card.outerHTML = profileCardHTML(); bindProfileCard(); };
-  const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g, av: p.av.slice() }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
+  const eb = $('#pf-edit'); if (eb) eb.onclick = () => { const p = profile(); delete RPS.settings; rpState('settings', { dr: p.dr, sr: p.sr }); setDraft = { name: p.name, g: p.g, avh: p.avh.slice() }; setEdit = true; redraw(); const i = $('#pf-nameinp'); if (i) i.focus(); };
   const inp = $('#pf-nameinp'); if (!inp) return;
   inp.oninput = () => { setDraft.name = inp.value; };
   card.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { setDraft.g = b.dataset.sg; card.querySelectorAll('[data-sg]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.sg === setDraft.g))); });
   rpBind(card);
-  const avSync = () => { const s = new Set(setDraft.av); card.querySelectorAll('[data-av]').forEach(x => x.setAttribute('aria-pressed', String(s.has(+x.dataset.av)))); const sm = $('#pf-avsum'); if (sm) sm.textContent = s.size ? usualSummary(setDraft.av) : 'Not set'; };
-  card.querySelectorAll('[data-av]').forEach(b => b.onclick = () => { const v = +b.dataset.av, s = new Set(setDraft.av); if (s.has(v)) s.delete(v); else s.add(v); setDraft.av = avOf([...s]); avSync(); });
-  const avc = $('#pf-avclear'); if (avc) avc.onclick = () => { setDraft.av = []; avSync(); };
+  const avSync = () => {
+    const s = new Set(setDraft.avh); let part = false;
+    card.querySelectorAll('[data-av]').forEach(x => { const v = +x.dataset.av, d = Math.floor(v / 3), b = v % 3; x.setAttribute('aria-pressed', avPressed(s, d, b)); x.setAttribute('aria-label', avAria(s, d, b)); if (blockState(s, d, b) === 'part') part = true; });
+    const pn = $('#pf-avpart'); if (pn) pn.hidden = !part;
+    const sm = $('#pf-avsum'); if (sm) sm.textContent = s.size ? usualSummaryH(setDraft.avh) : 'Not set';
+  };
+  card.querySelectorAll('[data-av]').forEach(b => b.onclick = () => {
+    const v = +b.dataset.av, d = Math.floor(v / 3), bl = v % 3, s = new Set(setDraft.avh), hs = blockHrs(d, bl);
+    if (blockState(s, d, bl) === 'on') hs.forEach(x => s.delete(x)); else hs.forEach(x => s.add(x));
+    setDraft.avh = avhClean([...s]); avSync();
+  });
+  const avc = $('#pf-avclear'); if (avc) avc.onclick = () => { setDraft.avh = []; avSync(); };
   $('#pf-cancel').onclick = () => { setEdit = false; setDraft = null; delete RPS.settings; redraw(); };
   $('#pf-save').onclick = () => {
     const err = $('#pf-err'), name = window.PLEngine.cleanName(setDraft.name, 30);
     const bad = !name || name.length < 2 ? 'Type your name (at least 2 characters).' : rpErr('settings') ? 'Fix the level first: a number from 2.000 to 8.000, or pick a level.' : '';
     if (bad) { err.hidden = false; err.textContent = bad; return; }
     const st = RPS.settings;
-    saveProfile(st.dr, st.sr, name, setDraft.g, setDraft.av); LS.set('pz-last-name', name);
+    saveProfile(st.dr, st.sr, name, setDraft.g, undefined, setDraft.avh); LS.set('pz-last-name', name);
     setEdit = false; setDraft = null; delete RPS.settings; redraw(); toast('Profile saved');
   };
 }
@@ -5739,7 +5826,7 @@ function dataInfoHTML() {
   return `<div class="card" id="setdata"><details class="datainfo" id="datainfo"><summary><span class="dsico" aria-hidden="true">\u{1F512}</span> How your data is stored</summary>
   <p class="small muted">There are no accounts. Here is where each kind of information lives.</p>
   <h3>On this phone</h3>
-  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level, usual availability, paddle bag and game preferences), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
+  <p>Your list of sessions, leagues and polls (with the organizer links you hold), the player you picked in each session, your poll answers, your profile (name, gender, skill level, usual availability by the hour, paddle bag and game preferences), your Play History, your theme choice and any scores waiting to be sent when there is no signal. These are saved in this browser on this phone. Nothing here is sent anywhere unless a section below says so. When you join a session or answer a poll, the name and skill level you give become part of that session or poll on the server.</p>
   <h3>On your linked devices</h3>
   <p>If you link devices (Your devices, above), they share what you organize (with the organizer links), the sessions you joined or follow (with the player you picked, so the other device shows who you are and can act as that player), your poll answers, your profile and your Play History. The copy is encrypted on your devices before it is uploaded, so the server only keeps scrambled data that it cannot read. If two devices picked different players in the same session, or answered a poll as different people, each device keeps its own. Play History is combined, so no game is lost. Your theme choice stays on each device.</p>
   <h3>Your recovery code</h3>

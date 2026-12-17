@@ -14,6 +14,28 @@ const isLadder = f => LADDERS.includes(f);
 // the Up & down ladder (so sessions that existed before the option behave exactly as before).
 const bottomSitOn = st => !!st && isLadder(st.format) && st.gameType !== 'singles' && (st.bottomSit === true || (st.bottomSit == null && st.format === 'discovery'));
 
+// ---- PP-67: optional "Seed Round 1 by skill" (settings.seedBySkill, off by default). Only the first round of a session
+// (nothing played yet) is affected; later rounds follow the chosen format as before.
+// Skill = the rating for this game type, else the other rating, else the median of the rated players (3.5 if nobody is rated).
+function ratingNum(v) {
+  if (v == null || v === '' || (typeof v === 'string' && /^\s*(nr)?\s*$/i.test(v))) return null;
+  const n = typeof v === 'number' ? v : Number(String(v).trim().replace(/\+$/, ''));
+  return isFinite(n) && n >= 2 && n <= 8 ? n : null;
+}
+function skillResolver(players, singles) {
+  const own = new Map(), known = [];
+  for (const p of players) {
+    const a = ratingNum(singles ? p.rs : p.rd), b = ratingNum(singles ? p.rd : p.rs);
+    const v = a != null ? a : b;
+    own.set(p.id, v); if (v != null) known.push(v);
+  }
+  known.sort((x, y) => x - y);
+  const mid = known.length ? (known.length % 2 ? known[(known.length - 1) / 2] : (known[known.length / 2 - 1] + known[known.length / 2]) / 2) : 3.5;
+  return { of: id => own.get(id) != null ? own.get(id) : mid, anyRated: known.length > 0, median: mid };
+}
+const SEED_NOTE = 'Round 1 is seeded by skill: similar levels share a court. Use Sub / swap to adjust before starting.';
+const SEED_NOTE_NR = 'Round 1 seeding by skill is on, but nobody has a rating yet, so Round 1 is drawn at random.';
+
 // History from rounds that are done or playing (medal rounds excluded from sit fairness).
 function buildHistory(session, upToRoundIndex) {
   const rounds = session.rounds.filter((r, i) => (upToRoundIndex == null || i < upToRoundIndex) && (r.status === 'done' || r.status === 'playing'));
@@ -80,6 +102,10 @@ function generateRound(opts) {
   const S = N - 4 * full - small;
   const eff = id => history.eff.get(id) || 0;
   const played = id => history.played.get(id) || 0;
+  if (mode === 'regular' && settings.seedBySkill === true && history.rounds === 0) {
+    const res = seededDoubles({ players, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, notes });
+    if (res) return res;
+  }
   if (mode === 'regular' && (isLadder(settings.format) || settings.format === 'swiss')) {
     const res = structuredRound({ opts, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, history, notes });
     if (res) return res;
@@ -175,7 +201,8 @@ function singlesRound(opts) {
   const ladderRounds = (opts.ladderRounds || []).filter(r => r.matches && r.matches.some(m => m.kind === 'singles'));
   if (fmt === 'ladder' && !ladderRounds.length && !anyGames) fmt = 'rotate'; // first ladder round: random draw
   if (fmt === 'swiss' && !anyGames) fmt = 'rotate';
-  const keys = fmt === 'ladder' ? singlesLadderKeys(ids, ladderRounds, rankOf, opts.inherit) : null;
+  const seedSkill = settings.seedBySkill === true && mode !== 'bonus' && history.rounds === 0 && !ladderRounds.length;
+  const keys = fmt === 'ladder' && !seedSkill ? singlesLadderKeys(ids, ladderRounds, rankOf, opts.inherit) : null;
   // last round's opponent (any format) so back-to-back rematches are avoided
   const lastOpp = new Map();
   if (opts.lastRound) for (const m of opts.lastRound.matches || []) if (m.kind === 'singles') { lastOpp.set(m.t1[0], m.t2[0]); lastOpp.set(m.t2[0], m.t1[0]); }
@@ -183,8 +210,10 @@ function singlesRound(opts) {
   const units = ids.map(id => ({ ids: [id], team: false }));
   const unitEff = u => eff(u.ids[0]);
   const none = () => '';
+  const sk = seedSkill ? skillResolver(players, true) : null;
+  const jitS = new Map(ids.map(id => [id, rng() * 0.001]));
   let best = null;
-  const tries = fmt === 'rotate' ? (N > 24 ? 160 : 260) : 60;
+  const tries = seedSkill ? 1 : fmt === 'rotate' ? (N > 24 ? 160 : 260) : 60;
   const deadline = Date.now() + (opts.budgetMs || 600);
   for (let it = 0; it < tries; it++) {
     if (best && Date.now() > deadline) break;
@@ -193,7 +222,11 @@ function singlesRound(opts) {
     const { sit, chosen } = pickS;
     let live = units.filter(u => !chosen.has(u)).map(u => u.ids[0]);
     let pairs = [];
-    if (fmt === 'rotate') {
+    if (seedSkill) {
+      // neighbours by skill: strongest two on the top court, and so on down
+      const order = live.slice().sort((a, b) => (sk.of(b) + jitS.get(b)) - (sk.of(a) + jitS.get(a)));
+      for (let i = 0; i + 1 < order.length; i += 2) pairs.push([order[i], order[i + 1]]);
+    } else if (fmt === 'rotate') {
       live = shuffle(live, rng);
       for (let i = 0; i + 1 < live.length; i += 2) pairs.push([live[i], live[i + 1]]);
       // local search: swap players between matches while it lowers repeat-opponent cost
@@ -225,6 +258,7 @@ function singlesRound(opts) {
   }
   if (!best) return { matches: [], sitting: ids.slice(), notes: ['Could not build a round.'] };
   if (best.sit.length) notes.push(best.sit.length === 1 ? 'One player has a bye this round.' : best.sit.length + ' players have a bye this round.');
+  if (seedSkill) notes.push(sk.anyRated ? SEED_NOTE : SEED_NOTE_NR);
   const matches = best.pairs.map((p, i) => ({ court: courts[i], kind: 'singles', t1: [p[0]], t2: [p[1]] }));
   return { matches, sitting: best.sit, notes, cost: best.cost, format: fmt };
 }
@@ -257,6 +291,74 @@ function chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng, prio) {
   return { sit, chosen };
 }
 
+// Pack skill-ordered units (highest first) into `full` doubles courts of 4, top court first, keeping fixed teams together.
+// Leftover units go to the small court, which only takes single players: a fixed team left over swaps with single players
+// from the lowest doubles court that has them.
+function packSeeded(units, full, small) {
+  const groups = Array.from({ length: full }, () => []);
+  const cnt = Array.from({ length: full }, () => 0);
+  const rest = [];
+  for (const u of units) {
+    let gi = -1;
+    for (let i = 0; i < full && gi < 0; i++) if (cnt[i] + u.ids.length <= 4) gi = i;
+    if (gi < 0) rest.push(u); else { groups[gi].push(u); cnt[gi] += u.ids.length; }
+  }
+  for (let guard = 0; guard < 8 && rest.some(u => u.team); guard++) {
+    const t = rest.find(u => u.team);
+    let gi = -1;
+    for (let k = full - 1; k >= 0 && gi < 0; k--) if (groups[k].filter(u => !u.team).length >= 2) gi = k;
+    if (gi < 0) return null;
+    const inds = groups[gi].filter(u => !u.team).slice(-2);
+    groups[gi] = groups[gi].filter(u => !inds.includes(u)).concat([t]);
+    rest.splice(rest.indexOf(t), 1, ...inds);
+  }
+  if (cnt.some(c => c !== 4)) return null;
+  const restIds = rest.flatMap(u => u.ids);
+  if (restIds.length !== small || rest.some(u => u.team)) return null;
+  return { groups: groups.map(gr => gr.flatMap(u => u.ids)), smallIds: restIds };
+}
+// Doubles Round 1 seeded by skill: sitters chosen as usual, then units (fixed teams or single players) ordered by skill,
+// top units on the top court. A court of four single players is balanced 1st + 4th vs 2nd + 3rd; with Prefer mixed pairs and
+// 2 men + 2 women on the court, mixed teams are used when the balanced split is not mixed (1st + 3rd vs 2nd + 4th).
+function seededDoubles(c) {
+  const { players, ids, teams, indiv, g, eff, rng, preferMixed, full, small, S, courts, notes } = c;
+  const sk = skillResolver(players, false);
+  const unitsAll = teams.map(t => ({ ids: t.slice(), team: true })).concat(indiv.map(id => ({ ids: [id], team: false })));
+  const unitEff = u => Math.min(...u.ids.map(eff));
+  const jit = new Map(unitsAll.map(u => [u, rng() * 0.001])), jitId = new Map(ids.map(id => [id, rng() * 0.001]));
+  const uSkill = u => u.ids.reduce((n, id) => n + sk.of(id), 0) / u.ids.length;
+  const teamOf = new Map(); teams.forEach(t => { teamOf.set(t[0], t[1]); teamOf.set(t[1], t[0]); });
+  const pickS = chooseSitters(unitsAll, S, unitEff, g, preferMixed, rng);
+  if (!pickS) return null;
+  const live = unitsAll.filter(u => !pickS.chosen.has(u));
+  const ordered = live.slice().sort((a, b) => (uSkill(b) + jit.get(b)) - (uSkill(a) + jit.get(a)));
+  const ch = packSeeded(ordered, full, small);
+  if (!ch) return null;
+  const bySkill = arr => arr.slice().sort((a, b) => (sk.of(b) + jitId.get(b)) - (sk.of(a) + jitId.get(a)));
+  const isMixed = t => { const a = g(t[0]), b = g(t[1]); return !!a && !!b && a !== b; };
+  const out = [];
+  ch.groups.forEach((gr, i) => {
+    const fixed = gr.filter(id => teamOf.has(id) && gr.includes(teamOf.get(id)));
+    let m = null;
+    if (!fixed.length) {
+      const o = bySkill(gr);
+      let p = [o[0], o[3]], q = [o[1], o[2]];
+      const men = o.filter(id => g(id) === 'M').length, women = o.filter(id => g(id) === 'F').length;
+      if (preferMixed && men === 2 && women === 2 && !(isMixed(p) && isMixed(q))) { p = [o[0], o[2]]; q = [o[1], o[3]]; }
+      m = [p, q];
+    } else {
+      const x = bestSplit(gr, { partners: new Map(), opps: new Map() }, g, preferMixed, teamOf, null);
+      if (x) m = x.m;
+    }
+    if (m) out.push({ court: courts[i], kind: 'doubles', t1: m[0], t2: m[1] });
+  });
+  if (out.length !== ch.groups.length) return null;
+  const sm = bySkill(ch.smallIds);
+  if (sm.length === 2) out.push({ court: courts[ch.groups.length], kind: 'singles', t1: [sm[0]], t2: [sm[1]] });
+  if (sm.length === 3) out.push({ court: courts[ch.groups.length], kind: 'cutthroat', t1: sm, t2: [] });
+  notes.push(sk.anyRated ? SEED_NOTE : SEED_NOTE_NR);
+  return { matches: out, sitting: pickS.sit, notes, format: undefined };
+}
 // ---- structured formats (court ladder, record-based). courts arrive ordered top court first.
 // Split a group of 4 into two pairs; fixed teams stay together; cost avoids repeat/last partners and same-gender pairs.
 function bestSplit(group, h, g, preferMixed, teamOf, extra) {
@@ -735,5 +837,5 @@ function medalMatches(session, format, courts, activeIds) {
   return { matches: ms, sitting: [...activeIds].filter(id => !used.has(id)), notes };
 }
 
-const __api = { bottomSitOn, LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
+const __api = { skillResolver, bottomSitOn, LADDERS, isLadder, ladderSplitCost, singlesRound, rankCmp, RANK_BY, perGameOn, assignMedals, generateRound, ladderKeys, chunkUnits, buildHistory, computeStandings, teamStandings, medalMatches, pk, mulberry32 };
 if (typeof module !== 'undefined' && module.exports) module.exports = __api; else window.PLScheduler = __api;

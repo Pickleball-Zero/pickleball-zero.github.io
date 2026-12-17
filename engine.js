@@ -197,12 +197,17 @@ function gameLimitSplit(s, history) {
 function cleanDate(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); if (!m) return null; const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] && +m[1] >= 2000 && +m[1] <= 2100 ? m[0] : null; }
 function cleanTime(v) { const m = /^(\d{2}):(\d{2})$/.exec(String(v || '')); return m && +m[1] < 24 && +m[2] < 60 ? m[0] : null; }
 function hasPlayed(s, pid) { return s.rounds.some(r => r.status !== 'upcoming' && r.matches.some(m => [...m.t1, ...m.t2].includes(pid))); }
+// a Round 1 preview (seeded by skill) is showing and nothing has started
+const round1Preview = s => !!(s.settings && s.settings.seedBySkill === true) && !cur(s) && !s.rounds.some(r => r.status !== 'upcoming');
 function regenUpcoming(s) {
   if (s.ended) return;
   const u = upc(s);
   if (u && u.type === 'medal') return; // medal rounds stay as chosen
   if (u) s.rounds.splice(s.rounds.indexOf(u), 1);
-  if (!cur(s) && !s.rounds.length) return; // not started yet
+  if (!cur(s) && !s.rounds.length) {
+    // not started yet: keep a Round 1 preview only while "Seed Round 1 by skill" is on, so the organizer can see and adjust it
+    if (!(s.settings && s.settings.seedBySkill === true) || !s.courts.length || active(s).length < 2) return;
+  }
   if (s.nextMode === 'none') return;
   try { const r = genRound(s, s.nextMode || 'regular'); r.n = s.rounds.filter(x => x.status !== 'upcoming').length + 1; s.rounds.push(r); } catch (e) { s.lastNote = e.message; }
 }
@@ -745,6 +750,7 @@ function act(s, a, isAdmin) {
         ch.push(label + ' ' + (v == null ? 'NR' : v));
       }
       if (ch.length) s.log.push({ at: Date.now(), msg: p.name + ' rating: ' + ch.join(', ') + '.' });
+      if (ch.length && round1Preview(s)) regenUpcoming(s);
       break;
     }
     case 'setRatedInterest': {
@@ -829,6 +835,16 @@ function act(s, a, isAdmin) {
       if (+st.winBy >= 1 && +st.winBy <= 5) o.winBy = +st.winBy;
       if (st.timeCapMin != null) o.timeCapMin = Math.max(0, Math.min(120, +st.timeCapMin || 0));
       for (const k of ['autoAdvance', 'preferMixed', 'medalCounts', 'allowPlayerScores']) if (st[k] != null) o[k] = !!st[k];
+      if (st.seedBySkill != null) {
+        // PP-67: seed Round 1 by skill. Can change only before the first round starts; the Round 1 preview follows it.
+        const v = !!st.seedBySkill;
+        if ((o.seedBySkill === true) !== v) {
+          if (s.rounds.some(r => r.status !== 'upcoming')) throw new Error('Seeding Round 1 by skill can only be changed before the first round starts.');
+          if (v) o.seedBySkill = true; else delete o.seedBySkill;
+          s.log = s.log || []; s.log.push({ at: Date.now(), msg: 'Seed Round 1 by skill ' + (v ? 'on' : 'off') + '.' });
+          regenUpcoming(s);
+        }
+      }
       if (st.regOpen != null) o.regOpen = !!st.regOpen; // player-link self-registration; unset means open
       if (st.selfCheck != null) o.selfCheck = !!st.selfCheck; // players check in/out and leave early from their phone; unset means allowed
       if (['auto', 'singles', 'off'].includes(st.smallCourt)) o.smallCourt = st.smallCourt;
